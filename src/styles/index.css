@@ -1,0 +1,162 @@
+@import "tailwindcss";
+
+@theme {
+  /* === Brand Primary: Blue-Purple gradient === */
+  --color-primary: #3B4FE8;
+  --color-primary-light: #5A6CF5;
+  --color-primary-dark: #2C3DD4;
+  --color-primary-hover: #2C3DD4;
+
+  /* === Brand Secondary: Purple === */
+  --color-secondary: #7B3FF2;
+  --color-secondary-light: #9B6BF7;
+  --color-secondary-dark: #6228D7;
+
+  /* === Brand Accent: Cyan/Teal === */
+  --color-accent: #00C4CC;
+  --color-accent-light: #22D3EE;
+  --color-accent-dark: #0099A8;
+
+  /* === Navy (headings, strong text) === */
+  --color-navy: #1A1F5E;
+
+  /* === Backgrounds === */
+  --color-background: #F0F2F8;
+  --color-background-card: #FFFFFF;
+
+  /* === Status === */
+  --color-success: #10B981;
+  --color-danger: #EF4444;
+
+  /* === Slate overrides (all light-mode values) === */
+  --color-slate-50:  #F8FAFC;
+  --color-slate-100: #F1F5F9;
+  --color-slate-200: #E2E8F0;
+  --color-slate-300: #CBD5E1;
+  --color-slate-400: #94A3B8;
+  --color-slate-450: #64748B;
+  --color-slate-500: #64748B;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1E293B;
+  --color-slate-850: #0F172A;
+  --color-slate-900: #0F172A;
+
+  /* === Typography === */
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-poppins: 'Poppins', sans-serif;
+  --font-manrope: 'Manrope', sans-serif;
+
+  /* === Shadows === */
+  --shadow-premium: 0 4px 24px rgba(59, 79, 232, 0.07);
+  --shadow-glow: 0 0 24px rgba(59, 79, 232, 0.18);
+  --shadow-glowPurple: 0 0 24px rgba(123, 63, 242, 0.18);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  body {
+    @apply bg-background text-slate-800 font-sans antialiased;
+    background-color: #F0F2F8;
+  }
+}
+
+/* =====================================================
+   Glassmorphism — light only
+   ===================================================== */
+.glass {
+  background: rgba(255, 255, 255, 0.80);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+}
+
+.glass-nav {
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid rgba(224, 228, 245, 0.8);
+  box-shadow: 0 2px 16px rgba(59, 79, 232, 0.06);
+}
+
+/* =====================================================
+   Custom Scrollbars
+   ===================================================== */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: #C7CDED;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover { background: #9BA4D8; }
+
+/* =====================================================
+   Premium Gradient Mesh Background
+   ===================================================== */
+.gradient-mesh {
+  background-color: #F0F2F8;
+  background-image:
+    radial-gradient(at 0%   0%,   rgba(59, 79, 232, 0.08) 0px, transparent 55%),
+    radial-gradient(at 100% 0%,   rgba(123, 63, 242, 0.08) 0px, transparent 55%),
+    radial-gradient(at 100% 100%, rgba(0, 196, 204, 0.06) 0px, transparent 55%),
+    radial-gradient(at 0%   100%, rgba(59, 79, 232, 0.06) 0px, transparent 55%);
+}
+
+/* =====================================================
+   Grid overlay background pattern
+   ===================================================== */
+.grid-pattern {
+  background-size: 40px 40px;
+  background-image:
+    linear-gradient(to right,  rgba(59, 79, 232, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(59, 79, 232, 0.03) 1px, transparent 1px);
+}
+
+/* =====================================================
+   Animation Utilities
+   ===================================================== */
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50%       { transform: translateY(-8px); }
+}
+.animate-float          { animation: float 6s ease-in-out infinite; }
+.animate-float-delayed  { animation: float 6s ease-in-out infinite; animation-delay: 3s; }
+
+@keyframes spin-slow {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+.animate-spin-slow { animation: spin-slow 20s linear infinite; }
+
+@keyframes pulse-glow {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(0.98);
+    filter: drop-shadow(0 0 10px rgba(59, 79, 232, 0.2));
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.02);
+    filter: drop-shadow(0 0 28px rgba(123, 63, 242, 0.4));
+  }
+}
+.animate-pulse-glow { animation: pulse-glow 2.5s ease-in-out infinite; }
+
+/* =====================================================
+   Brand gradient text helper
+   ===================================================== */
+.brand-gradient {
+  background: linear-gradient(135deg, #3B4FE8, #7B3FF2);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.accent-gradient {
+  background: linear-gradient(135deg, #3B4FE8, #00C4CC);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}

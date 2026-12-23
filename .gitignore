@@ -1,0 +1,49 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies & build output
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Python virtual environments & caches
+aptitude-api/venv/
+aptitude-api/venv2/
+aptitude-api/__pycache__/
+aptitude-api/**/__pycache__/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environment overrides & private credentials (placeholder .env & credentials/ are tracked; real overrides & JSON keys are ignored)
+.env.local
+.env.*.local
+aptitude-api/.env.local
+aptitude-api/.env.*.local
+aptitude-api/credentials/*.json
+*firebase-adminsdk*.json
+*serviceAccount*.json
+*service-account*.json
+!aptitude-api/credentials/serviceAccountKey.example.json
+
+# Runtime state & emulators
+emulator-data/
+.firebase/

@@ -1,0 +1,328 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ─── Helper Functions ────────────────────────────────────────────────────
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function currentUserRole() {
+      return userDocExists() ? currentUserData().role : '';
+    }
+
+    function isActiveAccount() {
+      return !userDocExists() || currentUserData().status != 'Suspended';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && isActiveAccount() && (
+        currentUserRole() == 'admin' ||
+        (request.auth.token.email == 'admin@aptinexus.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isHOD() {
+      return isSignedIn() && isActiveAccount() && currentUserRole() == 'hod';
+    }
+
+    function isFaculty() {
+      return isSignedIn() && isActiveAccount() && (
+        currentUserRole() == 'faculty' || currentUserRole() == 'staff'
+      );
+    }
+
+    function isStaffOrAdmin() {
+      return isAdmin() || isHOD() || isFaculty();
+    }
+
+    function isVerifiedStudent() {
+      return isSignedIn() && isActiveAccount() &&
+        currentUserRole() == 'student' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function userDepartment() {
+      return userDocExists() && ('department' in currentUserData()) ? currentUserData().department : '';
+    }
+
+    function matchesDepartment(docDept) {
+      return userDepartment() == 'General' ||
+        userDepartment() == 'All' ||
+        (docDept is string && docDept != '' && docDept == userDepartment());
+    }
+
+    function isValidEmailRoleOnCreate(data) {
+      let email = request.auth.token.email;
+      return (
+        (data.role == 'student' && email.matches('.*@sairamtap\\.edu\\.in$')) ||
+        ((data.role == 'staff' || data.role == 'faculty') &&
+          email.matches('.*@sairam\\.edu\\.in$') &&
+          !email.matches('^hod\\..*')) ||
+        (data.role == 'hod' && email.matches('^hod\\.[a-z]+@sairam\\.edu\\.in$')) ||
+        (data.role == 'admin' && email == 'admin@aptinexus.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function unchangedOrAbsent(field) {
+      return (!(field in resource.data) && !(field in request.resource.data)) ||
+        ((field in resource.data) && (field in request.resource.data) && request.resource.data[field] == resource.data[field]);
+    }
+
+    // ─── Users Collection ────────────────────────────────────────────────────
+    match /users/{uid} {
+      allow get: if isOwner(uid) || isAdmin() || isFaculty() ||
+        (isHOD() && (resource == null || ('department' in resource.data && matchesDepartment(resource.data.department))));
+
+      allow list: if isAdmin() || isFaculty() ||
+        (isHOD() && matchesDepartment(resource.data.department));
+
+      allow create: if isOwner(uid) &&
+        request.resource.data.uid == uid &&
+        request.resource.data.status == 'Active' &&
+        request.resource.data.score == 0 &&
+        request.resource.data.solved == 0 &&
+        isValidEmailRoleOnCreate(request.resource.data);
+
+      // Students cannot modify role, status, department, score, or solved
+      allow update: if isAdmin() ||
+        (isHOD() && matchesDepartment(resource.data.department) &&
+          unchangedOrAbsent('role') &&
+          unchangedOrAbsent('department') &&
+          unchangedOrAbsent('score') &&
+          unchangedOrAbsent('solved')) ||
+        (isOwner(uid) && isActiveAccount() &&
+          unchangedOrAbsent('role') &&
+          unchangedOrAbsent('status') &&
+          unchangedOrAbsent('department') &&
+          unchangedOrAbsent('score') &&
+          unchangedOrAbsent('solved') &&
+          (
+            (
+              unchangedOrAbsent('currentStreak') &&
+              unchangedOrAbsent('longestStreak') &&
+              unchangedOrAbsent('lastLoginDate')
+            ) ||
+            (
+              request.resource.data.streakUpdatedAt == request.time &&
+              request.resource.data.lastLoginDate is string &&
+              (!('lastLoginDate' in resource.data) || request.resource.data.lastLoginDate != resource.data.lastLoginDate) &&
+              request.resource.data.currentStreak is int &&
+              request.resource.data.currentStreak >= 1 &&
+              request.resource.data.currentStreak <= ((('currentStreak' in resource.data && resource.data.currentStreak is int) ? resource.data.currentStreak : 0) + 1) &&
+              request.resource.data.longestStreak >= request.resource.data.currentStreak
+            )
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // ─── Shared Context Groups (Passages, DI Datasets, Practice Puzzles) ───
+    match /questionGroups/{groupId} {
+      allow read: if isSignedIn() && isActiveAccount();
+      // Faculty/HOD can author passages/DI datasets (only 4 formal exam categories); Admin can also manage practice Puzzle groups
+      allow create, update: if (
+        isAdmin() ||
+        (isStaffOrAdmin() &&
+          request.resource.data.category in ['Quantitative Aptitude', 'Logical Reasoning', 'Verbal Ability', 'Data Interpretation'])
+      );
+      allow delete: if isAdmin() ||
+        ((isHOD() || isFaculty()) && (
+          ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid) ||
+          ('department' in resource.data && matchesDepartment(resource.data.department)) ||
+          !('department' in resource.data) ||
+          resource.data.department == ''
+        ));
+    }
+
+    // ─── Student-Safe Question Bank (NO correctAnswer stored here) ──────────
+    match /questions/{questionId} {
+      allow read: if isSignedIn() && isActiveAccount();
+      // Puzzle Solving is strictly practice-only (cannot be published via Faculty bank; Admin-managed)
+      allow create: if !('correctAnswer' in request.resource.data) && (
+        isAdmin() ||
+        ((isHOD() || isFaculty()) &&
+          request.resource.data.category in ['Quantitative Aptitude', 'Logical Reasoning', 'Verbal Ability', 'Data Interpretation'])
+      );
+      allow update: if !('correctAnswer' in request.resource.data) && (
+        isAdmin() ||
+        ((isHOD() || isFaculty()) &&
+          request.resource.data.category in ['Quantitative Aptitude', 'Logical Reasoning', 'Verbal Ability', 'Data Interpretation'] && (
+          ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid) ||
+          ('department' in resource.data && matchesDepartment(resource.data.department)) ||
+          !('department' in resource.data) ||
+          resource.data.department == ''
+        ))
+      );
+      allow delete: if isAdmin() ||
+        ((isHOD() || isFaculty()) && (
+          ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid) ||
+          ('department' in resource.data && matchesDepartment(resource.data.department)) ||
+          !('department' in resource.data) ||
+          resource.data.department == ''
+        ));
+    }
+
+    // ─── Protected Answer Keys (NEVER readable/writable by students) ─────────
+    match /questionAnswerKeys/{questionId} {
+      allow read, create, update, delete: if isStaffOrAdmin();
+    }
+
+    match /testPrivateKeys/{testId} {
+      allow read, create, update, delete: if isStaffOrAdmin();
+    }
+
+    // ─── Mock Tests ──────────────────────────────────────────────────────────
+    match /tests/{testId} {
+      // Students may read only published/scheduled tests assigned to them in their department
+      allow get: if isAdmin() ||
+        ((isHOD() || isFaculty()) && (
+          resource == null ||
+          ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid) ||
+          ('department' in resource.data && matchesDepartment(resource.data.department)) ||
+          !('department' in resource.data) ||
+          resource.data.department == ''
+        )) ||
+        (isVerifiedStudent() &&
+          resource != null &&
+          resource.data.status != 'Draft' &&
+          resource.data.assignedTo is list &&
+          ('all' in resource.data.assignedTo || request.auth.uid in resource.data.assignedTo) &&
+          (!('department' in resource.data) ||
+            resource.data.department == '' ||
+            resource.data.department == 'General' ||
+            resource.data.department == 'All' ||
+            resource.data.department == 'All Departments' ||
+            resource.data.department == userDepartment()));
+
+      allow list: if isAdmin() ||
+        isFaculty() ||
+        (isHOD() && matchesDepartment(resource.data.department)) ||
+        (isVerifiedStudent() &&
+          resource.data.status == 'Active' &&
+          ('all' in resource.data.assignedTo || request.auth.uid in resource.data.assignedTo));
+
+      allow create: if isStaffOrAdmin() &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.category != 'Puzzle Solving';
+
+      allow update, delete: if isAdmin() ||
+        ((isHOD() || isFaculty()) &&
+          (!('category' in request.resource.data) || request.resource.data.category != 'Puzzle Solving') && (
+          ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid) ||
+          ('department' in resource.data && matchesDepartment(resource.data.department)) ||
+          !('department' in resource.data) ||
+          resource.data.department == ''
+        ));
+    }
+
+    // ─── Exam Sessions (Server-Created; Student Can Only Save Active Progress)
+    match /examSessions/{sessionId} {
+      allow get: if isAdmin() ||
+        (isSignedIn() && (
+          sessionId.matches('^' + request.auth.uid + '_.*') ||
+          (resource != null && resource.data.userId == request.auth.uid)
+        )) ||
+        (isFaculty() || (isHOD() && (resource == null || ('department' in resource.data && matchesDepartment(resource.data.department)))));
+
+      allow list: if isAdmin() ||
+        isFaculty() ||
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        (isHOD() && matchesDepartment(resource.data.department));
+
+      // Only trusted Cloud Functions create/finalize exam sessions
+      allow create, delete: if false;
+
+      // Active student can update only answer/navigation/violation progress without extending deadline
+      allow update: if isVerifiedStudent() &&
+        resource.data.userId == request.auth.uid &&
+        sessionId == (request.auth.uid + '_' + resource.data.testId) &&
+        resource.data.status == 'IN_PROGRESS' &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.testId == resource.data.testId &&
+        request.resource.data.startedAtMs == resource.data.startedAtMs &&
+        request.resource.data.deadlineAtMs == resource.data.deadlineAtMs &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['answers', 'currentIndex', 'markedForReview', 'violationsCount', 'violationLogs', 'lastSavedAt']);
+    }
+
+    // ─── Examination Attempts (Written ONLY by Trusted Cloud Functions) ──────
+    match /attempts/{attemptId} {
+      allow get: if isAdmin() ||
+        (isSignedIn() && (
+          attemptId.matches('^' + request.auth.uid + '_.*') ||
+          (resource != null && resource.data.userId == request.auth.uid)
+        )) ||
+        isFaculty() ||
+        (isHOD() && (resource == null || ('department' in resource.data && matchesDepartment(resource.data.department))));
+
+      allow list: if isAdmin() ||
+        isFaculty() ||
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        (isHOD() && matchesDepartment(resource.data.department));
+
+      // Students cannot create, modify, or delete authoritative attempt scores
+      allow create, update, delete: if false;
+    }
+
+    // ─── Notifications ───────────────────────────────────────────────────────
+    match /notifications/{notifId} {
+      allow read: if isAdmin() ||
+        (isSignedIn() && isActiveAccount() && (
+          !('recipientId' in resource.data) ||
+          resource.data.recipientId == request.auth.uid ||
+          resource.data.recipientId == 'all' ||
+          (isFaculty() && resource.data.recipientId == 'faculty')
+        ));
+
+      allow create: if isStaffOrAdmin();
+
+      allow update: if isAdmin() ||
+        (isSignedIn() && isActiveAccount() &&
+          (!('recipientId' in resource.data) ||
+            resource.data.recipientId == request.auth.uid ||
+            resource.data.recipientId == 'all' ||
+            (isFaculty() && resource.data.recipientId == 'faculty')) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readBy']));
+
+      allow delete: if isAdmin();
+    }
+
+    // ─── Student-Owned Private Collections ───────────────────────────────────
+    match /studentBookmarks/{uid} {
+      allow read, write: if isOwner(uid) && isActiveAccount();
+    }
+
+    match /studentPracticeProgress/{uid} {
+      // Updated by trusted checkPracticeAnswer endpoint; student can read own progress
+      allow read: if isOwner(uid) && isActiveAccount();
+      allow write: if false;
+    }
+
+    // ─── Platform & Department Configuration ─────────────────────────────────
+    match /systemConfig/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /departmentSettings/{deptKey} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() || isHOD();
+    }
+  }
+}
