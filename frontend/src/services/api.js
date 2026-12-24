@@ -1,11 +1,16 @@
 const TOKEN_STORAGE_KEY = 'aptinexus_auth_token';
 
-const stripTrailingSlash = (url) => String(url || '').replace(/\/+$/, '');
+const stripTrailingSlash = (url) =>
+  String(url || '')
+    .trim()
+    .replace(/([^:]\/)\/+/g, '$1')
+    .replace(/^\/\/+/, '/')
+    .replace(/\/+$/, '');
 
 export const getApiBaseUrl = () => {
   const configuredApi = import.meta.env.VITE_API_BASE_URL;
   if (configuredApi && configuredApi.trim()) {
-    const cleaned = stripTrailingSlash(configuredApi.trim());
+    const cleaned = stripTrailingSlash(configuredApi);
     return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
   }
   return import.meta.env.DEV ? 'http://localhost:8000/api' : '/api';

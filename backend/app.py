@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -31,6 +32,22 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("aptinexus_api")
 
+class CollapseSlashesMiddleware:
+    """Normalize repeated slashes in incoming request paths (e.g. //api/auth/login)."""
+
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            path = scope.get("path") or "/"
+            if "//" in path:
+                normalized = re.sub(r"/+", "/", path)
+                scope["path"] = normalized
+                scope["raw_path"] = normalized.encode("ascii", "ignore")
+        await self.asgi_app(scope, receive, send)
+
+
 app = FastAPI(title="AptiNexus Aptitude API (SQLite + JWT)")
 
 _cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
@@ -45,6 +62,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(CollapseSlashesMiddleware)
 
 # Initialize SQLite schema & auto-seed question banks if database is empty
 init_db()

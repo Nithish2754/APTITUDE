@@ -714,6 +714,13 @@ class ExamApiMigrationTests(unittest.TestCase):
         )
         self.assertEqual(login_ok.status_code, 200)
 
+        # Repeated slashes (e.g. //api/auth/login from misconfigured base URLs) should still route cleanly
+        double_slash_ok = self.client.post(
+            "http://testserver//api/auth/login",
+            json={"email": "temp.stu@sairamtap.edu.in", "password": "Password123!"},
+        )
+        self.assertEqual(double_slash_ok.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
