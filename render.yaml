@@ -1,10 +1,11 @@
 services:
   - type: web
-    name: aptinexus
+    name: aptinexus-api
     runtime: python
     plan: free
-    buildCommand: cd frontend && npm ci --no-audit --no-fund && npm run build && cd ../backend && pip install --no-cache-dir -r requirements.txt
-    startCommand: cd backend && uvicorn app:app --host 0.0.0.0 --port $PORT
+    rootDir: backend
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
@@ -15,3 +16,7 @@ services:
         generateValue: true
       - key: JWT_EXP_SECONDS
         value: "604800"
+      - key: CORS_ORIGINS
+        value: http://localhost:5173
+      - key: CORS_ORIGIN_REGEX
+        value: "^https://.*\\.vercel\\.app$"

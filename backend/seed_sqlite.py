@@ -26,6 +26,7 @@ from database import BASE_DIR, get_db, init_db, json_dumps
 logger = logging.getLogger("aptinexus_seed")
 
 ROOT_DIR = BASE_DIR.parent
+DATA_DIR = BASE_DIR / "data"
 PUBLIC_DIR = ROOT_DIR / "frontend" / "public"
 
 
@@ -128,7 +129,7 @@ def seed_all_banks(force: bool = False) -> Dict[str, int]:
     all_groups: Dict[str, Dict[str, Any]] = {}
     all_questions: Dict[str, Tuple[Dict[str, Any], Dict[str, Any]]] = {}
 
-    # 1. JSON banks in frontend/public/
+    # 1. JSON banks in backend/data/ (fallback to legacy frontend/public/)
     json_sources = [
         ("rs_aggarwal_questions.json", "Quantitative Aptitude"),
         ("quant_topup_questions.json", "Quantitative Aptitude"),
@@ -136,7 +137,9 @@ def seed_all_banks(force: bool = False) -> Dict[str, int]:
         ("reasoning_topup_questions.json", "Logical Reasoning"),
     ]
     for filename, default_cat in json_sources:
-        fpath = PUBLIC_DIR / filename
+        fpath = DATA_DIR / filename
+        if not fpath.exists():
+            fpath = PUBLIC_DIR / filename
         if not fpath.exists():
             continue
         try:

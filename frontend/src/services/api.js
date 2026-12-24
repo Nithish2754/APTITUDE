@@ -5,7 +5,8 @@ const stripTrailingSlash = (url) => String(url || '').replace(/\/+$/, '');
 export const getApiBaseUrl = () => {
   const configuredApi = import.meta.env.VITE_API_BASE_URL;
   if (configuredApi && configuredApi.trim()) {
-    return stripTrailingSlash(configuredApi.trim());
+    const cleaned = stripTrailingSlash(configuredApi.trim());
+    return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
   }
   return import.meta.env.DEV ? 'http://localhost:8000/api' : '/api';
 };

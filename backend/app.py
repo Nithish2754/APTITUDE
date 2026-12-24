@@ -34,11 +34,13 @@ logger = logging.getLogger("aptinexus_api")
 app = FastAPI(title="AptiNexus Aptitude API (SQLite + JWT)")
 
 _cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+_cors_origins = [o.strip().rstrip("/") for o in _cors_raw.split(",") if o.strip()]
+_cors_regex = os.getenv("CORS_ORIGIN_REGEX", r"^https://.*\.vercel\.app$").strip() or None
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
+    allow_origin_regex=_cors_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -77,3 +79,8 @@ if _INDEX_HTML.exists():
         if full_path and candidate.is_file() and candidate.is_relative_to(_DIST_DIR):
             return FileResponse(str(candidate))
         return FileResponse(str(_INDEX_HTML))
+else:
+    @app.get("/", include_in_schema=False)
+    def root_status():
+        """Root probe for backend-only deployments (e.g. Render API + Vercel UI)."""
+        return {"status": "ok", "service": "aptinexus-aptitude-sqlite-api"}
