@@ -19,8 +19,16 @@ const Login = () => {
   const [resendSuccess, setResendSuccess] = useState('');
 
   useEffect(() => {
+    const rememberedEmail = localStorage.getItem('aptinexus_remember');
+    if (rememberedEmail) {
+      setEmail(rememberedEmail);
+      setRemember(true);
+    }
+  }, []);
+
+  useEffect(() => {
     if (error && error !== 'Your email is not verified. Please verify your email before logging in.') {
-      const timer = setTimeout(() => setError(''), 5000);
+      const timer = setTimeout(() => setError(''), 10000);
       return () => clearTimeout(timer);
     }
   }, [error]);

@@ -63,7 +63,6 @@ export const AuthProvider = ({ children }) => {
   };
 
   const login = async (email, password, selectedRole = null) => {
-    setLoading(true);
     setAuthError(null);
 
     try {
@@ -85,8 +84,6 @@ export const AuthProvider = ({ children }) => {
     } catch (error) {
       console.error('Login Error:', error);
       throw error;
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -103,7 +100,6 @@ export const AuthProvider = ({ children }) => {
       throw new Error(validation.error);
     }
 
-    setLoading(true);
     setAuthError(null);
 
     try {
@@ -125,8 +121,6 @@ export const AuthProvider = ({ children }) => {
     } catch (error) {
       console.error('Registration Error:', error);
       throw error;
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -137,22 +131,17 @@ export const AuthProvider = ({ children }) => {
   const resendVerificationEmailForCurrent = async () => true;
 
   const logout = async () => {
-    setLoading(true);
     const activeUid = user?.uid;
 
-    try {
-      clearAuthToken();
-      sessionStorage.removeItem('aptinexus_session');
-      if (activeUid) {
-        sessionStorage.removeItem(`show_streak_anim_${activeUid}`);
-      }
-      purgeLegacySampleStorage();
-
-      setUser(null);
-      setAuthError(null);
-    } finally {
-      setLoading(false);
+    clearAuthToken();
+    sessionStorage.removeItem('aptinexus_session');
+    if (activeUid) {
+      sessionStorage.removeItem(`show_streak_anim_${activeUid}`);
     }
+    purgeLegacySampleStorage();
+
+    setUser(null);
+    setAuthError(null);
   };
 
   const forgotPassword = async (email, newPassword = '') => {
