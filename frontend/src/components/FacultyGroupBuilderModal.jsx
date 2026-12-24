@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FiBookOpen, FiBarChart2, FiPlus, FiTrash2, FiAlertCircle, FiCheckCircle } from 'react-icons/fi';
-import { firebaseService } from '../firebase/firebaseService';
+import { firebaseService } from '../services/aptitudeService';
 import { DI_TOPIC_STRUCTURE, VERBAL_TOPIC_STRUCTURE } from '../utils/categories';
 import QuestionContextPanel from './QuestionContextPanel';
 

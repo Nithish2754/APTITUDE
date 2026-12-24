@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { motion, AnimatePresence } from 'framer-motion';
-import { FiMail, FiLock, FiUser, FiEye, FiEyeOff, FiAlertCircle } from 'react-icons/fi';
+import { FiMail, FiLock, FiUser, FiEye, FiEyeOff, FiAlertCircle, FiArrowLeft, FiCheckCircle } from 'react-icons/fi';
 import { validateInstitutionalEmail } from '../utils/validation';
 
 const Register = () => {
@@ -21,9 +20,7 @@ const Register = () => {
 
   useEffect(() => {
     if (error) {
-      const timer = setTimeout(() => {
-        setError('');
-      }, 5000);
+      const timer = setTimeout(() => setError(''), 5000);
       return () => clearTimeout(timer);
     }
   }, [error]);
@@ -46,30 +43,16 @@ const Register = () => {
 
     setLoading(true);
     try {
-      // Register user and get profile (including role)
       const profile = await register(name, email.trim(), password, role, department);
-      // Navigate based on role
-      if (profile?.role === 'student') {
-        navigate('/email-verification');
-      } else if (profile) {
+      if (profile?.role) {
         navigate(`/${profile.role}`);
       } else {
-        // Fallback to original role logic
-        if (role === 'student') {
-          navigate('/email-verification');
-        } else {
-          navigate('/faculty');
-        }
+        navigate(`/${role}`);
       }
     } catch (err) {
-      const code = err.code || '';
-      if (code === 'auth/email-already-in-use')
+      if (err.status === 409) {
         setError('This email is already registered. Please log in.');
-      else if (code === 'auth/invalid-email')
-        setError('Please enter a valid email address.');
-      else if (code === 'auth/weak-password')
-        setError('Password too weak — use at least 6 characters.');
-      else {
+      } else {
         console.error(err);
         setError(err.message || 'Registration failed. Please try again.');
       }
@@ -92,150 +75,211 @@ const Register = () => {
   ];
 
   return (
-    <div
-      className="min-h-screen flex items-center justify-center p-4 py-10"
-      style={{ background: 'linear-gradient(135deg, #f0f2f8 0%, #e8ecf7 100%)' }}
-    >
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="w-full max-w-sm"
-      >
-        <div className="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
-          <div className="h-1.5 w-full" style={{ background: 'linear-gradient(90deg, #3B4FE8, #7B3FF2, #00C4CC)' }} />
+    <div className="min-h-screen bg-background text-slate-900 grid grid-cols-1 lg:grid-cols-12">
+      {/* Left Institutional Brief */}
+      <div className="hidden lg:flex lg:col-span-5 bg-slate-50 border-r border-slate-200 p-12 flex-col justify-between text-left">
+        <Link to="/" className="inline-flex items-center space-x-2.5">
+          <img src="/logo.png" alt="" width={36} height={36} className="h-9 w-9 object-contain" />
+          <span className="text-base font-semibold text-slate-900 font-manrope">AptiNexus</span>
+        </Link>
 
-          <div className="p-8">
-            {/* Logo */}
-            <div className="flex flex-col items-center mb-6">
-              <img src="/logo.png" alt="AptiNexus" className="h-14 w-14 object-contain mb-3" />
-              <h1 className="text-base font-extrabold text-center uppercase tracking-wide" style={{ color: '#1A1F5E' }}>
-                New Registration
-              </h1>
-              <p className="text-[11px] text-slate-400 font-medium mt-0.5">Sri Sairam Engineering College</p>
+        <div className="space-y-6 max-w-md">
+          <h2 className="text-2xl font-semibold text-slate-900 leading-tight">
+            Create your department aptitude account.
+          </h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            New accounts activate immediately so students enter the assessment workspace right after registration.
+          </p>
+          <ul className="space-y-3 text-xs text-slate-600 pt-2">
+            <li className="flex items-center space-x-2.5">
+              <FiCheckCircle aria-hidden="true" className="w-4 h-4 text-primary shrink-0" />
+              <span>Student accounts use <code className="font-mono text-slate-900">@sairamtap.edu.in</code></span>
+            </li>
+            <li className="flex items-center space-x-2.5">
+              <FiCheckCircle aria-hidden="true" className="w-4 h-4 text-primary shrink-0" />
+              <span>Department selection links your account to batch tests</span>
+            </li>
+            <li className="flex items-center space-x-2.5">
+              <FiCheckCircle aria-hidden="true" className="w-4 h-4 text-primary shrink-0" />
+              <span>Full practice arena and timed proctored assessments</span>
+            </li>
+          </ul>
+        </div>
+
+        <p className="text-xs text-slate-500">Sri Sairam Engineering College</p>
+      </div>
+
+      {/* Right Registration Form */}
+      <div className="lg:col-span-7 flex flex-col justify-center items-center p-6 sm:p-10 bg-background">
+        <div className="w-full max-w-md space-y-6">
+          <div className="flex items-center justify-between">
+            <Link to="/" className="inline-flex items-center space-x-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors">
+              <FiArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
+              <span>Back to home</span>
+            </Link>
+            <img src="/logo.png" alt="AptiNexus" width={32} height={32} className="h-8 w-8 lg:hidden" />
+          </div>
+
+          <div className="text-left">
+            <h1 className="text-2xl font-semibold text-slate-900">New registration</h1>
+            <p className="text-sm text-slate-500 mt-1">Register your student or staff account.</p>
+          </div>
+
+          {error && (
+            <div role="alert" className="p-3.5 rounded-md bg-slate-50 border border-danger text-danger text-xs flex items-start justify-between">
+              <div className="flex items-start space-x-2">
+                <FiAlertCircle aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              <button type="button" aria-label="Dismiss error" onClick={() => setError('')} className="text-slate-500 hover:text-slate-900 font-semibold ml-2">&times;</button>
             </div>
+          )}
 
-            {/* Error */}
-            <AnimatePresence>
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0, transition: { duration: 0.2 } }}
-                  className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-xs flex items-start justify-between relative"
+          <form onSubmit={handleSubmit} className="space-y-4 text-left">
+            <fieldset>
+              <legend className="block text-xs font-semibold text-slate-800 mb-1.5">Account type</legend>
+              <div className="grid grid-cols-2 p-1 rounded-md bg-slate-50 border border-slate-200 gap-1">
+                <button
+                  type="button"
+                  onClick={() => { setRole('student'); setEmail(''); }}
+                  className={`py-2 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                    role === 'student' ? 'bg-background text-slate-900 border border-slate-200' : 'text-slate-500 hover:text-slate-900'
+                  }`}
                 >
-                  <div className="flex items-start space-x-2 pr-6">
-                    <FiAlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{error}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setError('')}
-                    className="absolute top-2 right-2 text-rose-400 hover:text-rose-600 transition-colors font-bold text-sm leading-none focus:outline-none cursor-pointer select-none"
-                    aria-label="Close alert"
-                  >
-                    &times;
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <form onSubmit={handleSubmit} className="space-y-3.5">
-              {/* Role Radio */}
-              <div className="flex items-center space-x-8">
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input type="radio" name="role" value="faculty"
-                    checked={role === 'faculty'}
-                    onChange={() => { setRole('faculty'); setEmail(''); }}
-                    className="w-4 h-4 accent-primary"
-                  />
-                  <span className="text-sm font-bold text-slate-700">Staff</span>
-                </label>
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input type="radio" name="role" value="student"
-                    checked={role === 'student'}
-                    onChange={() => { setRole('student'); setEmail(''); }}
-                    className="w-4 h-4 accent-primary"
-                  />
-                  <span className="text-sm font-bold text-slate-700">Student</span>
-                </label>
-              </div>
-
-              {/* Full Name */}
-              <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30 transition-all overflow-hidden">
-                <FiUser className="ml-3 w-4 h-4 text-slate-400 shrink-0" />
-                <input type="text" value={name} onChange={e => setName(e.target.value)}
-                  placeholder="Full Name"
-                  className="flex-1 px-3 py-2.5 text-sm bg-transparent text-slate-800 placeholder-slate-400 focus:outline-none"
-                  required
-                />
-              </div>
-
-              {/* Department */}
-              <select
-                value={department} onChange={e => setDepartment(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300 bg-slate-50 text-slate-700 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-all"
-              >
-                <option value="">Select Department (optional)</option>
-                {departments.map(d => <option key={d} value={d}>{d}</option>)}
-              </select>
-
-              {/* Email — plain, no domain suffix */}
-              <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30 transition-all overflow-hidden">
-                <FiMail className="ml-3 w-4 h-4 text-slate-400 shrink-0" />
-                <input type="email" value={email} onChange={e => setEmail(e.target.value)}
-                  placeholder={role === 'student' ? 'student@sairamtap.edu.in' : 'staff@example.com'}
-                  className="flex-1 px-3 py-2.5 text-sm bg-transparent text-slate-800 placeholder-slate-400 focus:outline-none"
-                  required
-                />
-              </div>
-
-              {/* Password */}
-              <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30 transition-all overflow-hidden">
-                <FiLock className="ml-3 w-4 h-4 text-slate-400 shrink-0" />
-                <input
-                  type={showPw ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)}
-                  placeholder="Password (min 6 chars)"
-                  className="flex-1 px-3 py-2.5 text-sm bg-transparent text-slate-800 placeholder-slate-400 focus:outline-none"
-                  required
-                />
-                <button type="button" onClick={() => setShowPw(!showPw)}
-                  className="px-3 text-slate-400 hover:text-slate-600 transition-colors">
-                  {showPw ? <FiEyeOff className="w-4 h-4" /> : <FiEye className="w-4 h-4" />}
+                  Student
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setRole('faculty'); setEmail(''); }}
+                  className={`py-2 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                    role === 'faculty' ? 'bg-background text-slate-900 border border-slate-200' : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Staff and Faculty
                 </button>
               </div>
+            </fieldset>
 
-              {/* Confirm Password */}
-              <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30 transition-all overflow-hidden">
-                <FiLock className="ml-3 w-4 h-4 text-slate-400 shrink-0" />
-                <input type="password" value={confirmPw} onChange={e => setConfirmPw(e.target.value)}
-                  placeholder="Confirm Password"
-                  className="flex-1 px-3 py-2.5 text-sm bg-transparent text-slate-800 placeholder-slate-400 focus:outline-none"
+            <div>
+              <label htmlFor="reg-name" className="block text-xs font-semibold text-slate-800 mb-1.5">Full name</label>
+              <div className="relative">
+                <FiUser aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="reg-name"
+                  name="name"
+                  type="text"
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  placeholder="Enter your full name"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-md border border-slate-300 bg-background text-sm text-slate-900 placeholder-slate-400"
                   required
+                  autoComplete="name"
                 />
               </div>
-
-              {/* Register */}
-              <button type="submit" disabled={loading}
-                className="w-full py-2.5 rounded-lg text-white font-bold text-sm transition-all disabled:opacity-60 flex items-center justify-center"
-                style={{ background: '#C0392B' }}
-              >
-                {loading
-                  ? <svg className="animate-spin h-5 w-5" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                    </svg>
-                  : 'Register'
-                }
-              </button>
-            </form>
-
-            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-center space-x-4 text-xs text-slate-400">
-              <Link to="/login" className="font-semibold text-primary hover:underline">Back to Login</Link>
             </div>
-          </div>
+
+            <div>
+              <label htmlFor="reg-dept" className="block text-xs font-semibold text-slate-800 mb-1.5">Department</label>
+              <select
+                id="reg-dept"
+                name="department"
+                value={department}
+                onChange={e => setDepartment(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-md border border-slate-300 bg-background text-sm text-slate-800"
+              >
+                <option value="">Select department (optional)</option>
+                {departments.map(d => <option key={d} value={d}>{d}</option>)}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="reg-email" className="block text-xs font-semibold text-slate-800 mb-1.5">Email address</label>
+              <div className="relative">
+                <FiMail aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="reg-email"
+                  name="email"
+                  type="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder={role === 'student' ? 'student@sairamtap.edu.in' : 'staff@example.com'}
+                  className="w-full pl-10 pr-4 py-2.5 rounded-md border border-slate-300 bg-background text-sm text-slate-900 placeholder-slate-400"
+                  required
+                  autoComplete="email"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label htmlFor="reg-password" className="block text-xs font-semibold text-slate-800 mb-1.5">Password</label>
+                <div className="relative">
+                  <FiLock aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="reg-password"
+                    name="password"
+                    type={showPw ? 'text' : 'password'}
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className="w-full pl-9 pr-9 py-2.5 rounded-md border border-slate-300 bg-background text-sm text-slate-900 placeholder-slate-400"
+                    required
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPw ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPw(!showPw)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    {showPw ? <FiEyeOff aria-hidden="true" className="w-4 h-4" /> : <FiEye aria-hidden="true" className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="reg-confirm" className="block text-xs font-semibold text-slate-800 mb-1.5">Confirm password</label>
+                <div className="relative">
+                  <FiLock aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="reg-confirm"
+                    name="confirmPassword"
+                    type="password"
+                    value={confirmPw}
+                    onChange={e => setConfirmPw(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-md border border-slate-300 bg-background text-sm text-slate-900 placeholder-slate-400"
+                    required
+                    autoComplete="new-password"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="key key--primary w-full py-2.5 text-sm font-semibold mt-2"
+            >
+              {loading ? (
+                <svg aria-hidden="true" className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+              ) : (
+                'Create account'
+              )}
+            </button>
+          </form>
+
+          <p className="text-center text-xs text-slate-500 pt-4 border-t border-slate-200">
+            Already registered?{' '}
+            <Link to="/login" className="font-semibold text-primary hover:underline">
+              Sign in here
+            </Link>
+          </p>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 };

@@ -1,0 +1,10 @@
+.git/
+frontend/node_modules/
+frontend/dist/
+backend/venv/
+backend/venv2/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/aptitude.db*
+backend/.jwt_secret
+*.log

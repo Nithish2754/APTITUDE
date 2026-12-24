@@ -6,6 +6,7 @@ import {
   FiTrendingUp, FiBook, FiFileText, FiAward, FiSettings, FiUser, FiLogOut
 } from 'react-icons/fi';
 import { getDepartmentFromHODEmail } from '../utils/roleUtils';
+import UserAvatar from './UserAvatar';
 
 const HODSidebar = ({ isCollapsed, setIsCollapsed }) => {
   const { user, logout } = useAuth();
@@ -97,11 +98,7 @@ const HODSidebar = ({ isCollapsed, setIsCollapsed }) => {
         {!isCollapsed ? (
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center space-x-2.5 min-w-0">
-              <img
-                src={user?.avatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(user?.name || '')}`}
-                alt={user?.name}
-                className="w-9 h-9 rounded-xl object-cover border border-primary/20 shrink-0"
-              />
+              <UserAvatar name={user?.name} src={user?.avatar} size="md" />
               <div className="min-w-0">
                 <p className="text-sm font-bold text-slate-800 truncate leading-tight">{user?.name}</p>
                 <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold capitalize"

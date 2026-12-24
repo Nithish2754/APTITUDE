@@ -33,17 +33,11 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Environment overrides & private credentials (placeholder .env & credentials/ are tracked; real overrides & JSON keys are ignored)
+# Environment overrides & runtime state
 frontend/.env.local
 frontend/.env.*.local
 backend/.env.local
 backend/.env.*.local
-backend/credentials/*.json
-*firebase-adminsdk*.json
-*serviceAccount*.json
-*service-account*.json
-!backend/credentials/serviceAccountKey.example.json
-
-# Runtime state & emulators
-emulator-data/
-.firebase/
+backend/aptitude.db*
+backend/.jwt_secret
+.hallmark/

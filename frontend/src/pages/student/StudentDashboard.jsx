@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import {
   FiClock, FiCheckCircle, FiBookOpen, FiAlertCircle,
   FiChevronRight, FiCalendar, FiBookmark,
-  FiTrendingUp, FiInbox, FiArrowLeft
+  FiTrendingUp, FiInbox, FiArrowLeft, FiZap, FiTarget, FiAward, FiFileText
 } from 'react-icons/fi';
 import { Bar, Radar } from 'react-chartjs-2';
 import {
@@ -16,11 +16,13 @@ import { APTITUDE_CATEGORIES, isPracticeOnlyCategory } from '../../utils/categor
 import { DataStateBanner, getErrorStateType } from '../../components/DataStateBanner';
 import QuestionContextPanel from '../../components/QuestionContextPanel';
 import QuestionAnswerInput from '../../components/QuestionAnswerInput';
+import UserAvatar from '../../components/UserAvatar';
 
 ChartJS.register(
   CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend,
   RadialLinearScale, PointElement, LineElement, Filler
 );
+ChartJS.defaults.animation = false;
 
 const StudentDashboard = ({ activeTab: initialTab }) => {
   const { user, updateProfile } = useAuth();
@@ -43,6 +45,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
   const [examSessionsMap, setExamSessionsMap] = useState({});
   const [checkingPractice, setCheckingPractice] = useState(false);
   const [bookmarkReveals, setBookmarkReveals] = useState({});
+  const [questionsLoaded, setQuestionsLoaded] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [dataError, setDataError] = useState(null); // { status: 'error' | 'offline', message }
@@ -76,6 +79,12 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
   }, [user]);
 
   useEffect(() => {
+    if (initialTab) {
+      setActiveTab(['dashboard', 'practice', 'leaderboard', 'bookmarks', 'profile'].includes(initialTab) ? initialTab : 'dashboard');
+    }
+  }, [initialTab]);
+
+  useEffect(() => {
     const tabParam = searchParams.get('tab');
     if (tabParam) {
       setActiveTab(['dashboard', 'practice', 'leaderboard', 'bookmarks', 'profile'].includes(tabParam) ? tabParam : 'dashboard');
@@ -93,31 +102,23 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
     setDataError(null);
     setLeaderboardNotice('');
 
-    const loadFirestoreData = async () => {
+    const loadDashboardData = async () => {
       try {
         const [
           testsList,
           userAttempts,
           alerts,
-          allQuestions,
           savedBookmarkIds,
           pracProg,
-          studentSessions,
-          groupsList
+          studentSessions
         ] = await Promise.all([
           firebaseService.getTestsForStudent(user.uid, user.department || ''),
           firebaseService.getAttempts(user.uid),
           firebaseService.getNotifications(user.uid),
-          firebaseService.getQuestions(),
           firebaseService.getStudentBookmarks(user.uid),
           firebaseService.getPracticeProgress(user.uid),
-          firebaseService.getExamSessionsForStudent(user.uid).catch(() => []),
-          firebaseService.getQuestionGroups().catch(() => [])
+          firebaseService.getExamSessionsForStudent(user.uid).catch(() => [])
         ]);
-
-        const gMap = {};
-        (groupsList || []).forEach(g => { gMap[g.id] = g; });
-        setQuestionGroupsMap(gMap);
 
         const formalTests = (testsList || []).filter(t => !isPracticeOnlyCategory(t.category));
         const tMap = new Map();
@@ -127,9 +128,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
         setTests(formalTests);
         setAttempts(userAttempts);
         setNotifications(alerts);
-        setQuestions(allQuestions.filter(q => (q.status || 'Active') === 'Active'));
         setBookmarkedIds(savedBookmarkIds);
-        setBookmarks(allQuestions.filter(q => savedBookmarkIds.includes(q.id)));
         setPracticeProgress(pracProg);
 
         const sessMap = {};
@@ -168,7 +167,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
       }
     };
 
-    await Promise.all([loadFirestoreData(), loadLeaderboardData()]);
+    await Promise.all([loadDashboardData(), loadLeaderboardData()]);
   };
 
   useEffect(() => {
@@ -176,6 +175,41 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
       fetchData();
     }
   }, [user?.uid]);
+
+  // Lazy-load the question bank only when Practice or Bookmarks tabs are opened
+  useEffect(() => {
+    if (!user?.uid || questionsLoaded) return;
+    if (activeTab !== 'practice' && activeTab !== 'bookmarks') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [allQuestions, groupsList] = await Promise.all([
+          firebaseService.getQuestions(),
+          firebaseService.getQuestionGroups().catch(() => [])
+        ]);
+        if (cancelled) return;
+        const activeQs = allQuestions.filter(q => (q.status || 'Active') === 'Active');
+        const gMap = {};
+        (groupsList || []).forEach(g => { gMap[g.id] = g; });
+        setQuestionGroupsMap(gMap);
+        setQuestions(activeQs);
+        setBookmarks(activeQs.filter(q => bookmarkedIds.includes(q.id)));
+        setQuestionsLoaded(true);
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to lazy-load practice question bank:', err);
+          setPracticeError(err.message || 'Unable to load practice questions.');
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user?.uid, activeTab, questionsLoaded]);
+
+  useEffect(() => {
+    if (questions.length > 0) {
+      setBookmarks(questions.filter(q => bookmarkedIds.includes(q.id)));
+    }
+  }, [questions, bookmarkedIds]);
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
@@ -192,7 +226,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
       setTimeout(() => setProfileSuccessMsg(''), 3000);
     } catch (err) {
       console.error(err);
-      setProfileErrorMsg(err.message || 'Failed to update profile in Firestore.');
+      setProfileErrorMsg(err.message || 'Failed to update profile.');
     }
   };
 
@@ -287,13 +321,15 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
           label: 'Correct Answers',
           data: labels.map(l => byMonth.get(l).correct),
           backgroundColor: '#2563EB',
-          borderRadius: 8
+          borderRadius: 8,
+          maxBarThickness: 44
         },
         {
           label: 'Wrong Answers',
           data: labels.map(l => byMonth.get(l).wrong),
           backgroundColor: '#EF4444',
-          borderRadius: 8
+          borderRadius: 8,
+          maxBarThickness: 44
         }
       ]
     };
@@ -346,13 +382,15 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
           backgroundColor: 'rgba(124, 58, 237, 0.15)',
           borderColor: '#7C3AED',
           borderWidth: 2,
-          pointBackgroundColor: '#7C3AED'
+          pointBackgroundColor: '#7C3AED',
+          pointRadius: 4,
+          pointHoverRadius: 6
         }
       ]
     };
   }, [completedAttempts, allTestsMap, practiceProgress]);
 
-  // Practice Arena categories computed dynamically from Firestore questions
+  // Practice Arena categories computed dynamically from question bank
   const practiceCategories = useMemo(() => {
     const countByCat = new Map();
     const topicsByCat = new Map();
@@ -405,7 +443,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
     );
     if (matching.length === 0) {
       setPracticeError(
-        `No matching questions found in Firestore for the selected filters.`
+        `No matching questions found in the question bank for the selected filters.`
       );
       return;
     }
@@ -514,66 +552,50 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
 
   return (
     <div className="space-y-8 pb-10">
-      {/* Welcome Banner */}
-      <div className="glass p-6 sm:p-8 rounded-3xl border border-slate-200/50 shadow-premium flex flex-col md:flex-row items-center justify-between relative overflow-hidden bg-gradient-to-br from-primary/5 via-transparent to-secondary/5">
-        <div className="text-left space-y-2 z-10">
-          <h1 className="text-3xl font-extrabold font-manrope text-slate-800 leading-tight">
-            Welcome back, {user?.name}!
+      {/* Executive Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
+        <div className="text-left">
+          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900">
+            Welcome back, {user?.name}
           </h1>
-          <p className="text-sm text-slate-500 max-w-lg leading-relaxed">
+          <p className="text-sm text-slate-500 mt-1">
             {loading
-              ? 'Loading your institutional records from Firestore...'
+              ? 'Loading your institutional records…'
               : dataError
               ? 'Unable to load your latest dashboard metrics.'
-              : `You have completed ${completedAttempts.length} assessment(s) ${
+              : `Completed ${completedAttempts.length} assessment(s) ${
                   currentUserRank
-                    ? `and currently hold Rank #${currentUserRank} on the campus leaderboard.`
-                    : '— complete an active assessment to join the leaderboard.'
+                    ? `at Campus Rank #${currentUserRank}`
+                    : '— complete an active assessment to join the leaderboard'
                 }`}
           </p>
         </div>
-        <div className="mt-6 md:mt-0 flex items-center space-x-6 z-10">
-          <div className="text-center p-3 px-5 rounded-2xl bg-white border border-slate-200/50 shadow-sm flex flex-col justify-center">
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Daily Streak</p>
-            <p className="text-2xl font-extrabold text-orange-500">
-              {loading ? '...' : `🔥 ${user?.currentStreak || 0}`}
-            </p>
-          </div>
-          <div className="text-center p-3 px-5 rounded-2xl bg-white border border-slate-200/50 shadow-sm">
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Accuracy Rate</p>
-            <p className="text-2xl font-extrabold text-success">
-              {loading ? '...' : `${averageAccuracy}%`}
-            </p>
-          </div>
-          <div className="text-center p-3 px-5 rounded-2xl bg-white border border-slate-200/50 shadow-sm">
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Leaderboard</p>
-            <p className="text-2xl font-extrabold text-primary">
-              {loading ? '...' : currentUserRank ? `Rank ${currentUserRank}` : 'Unranked'}
-            </p>
-          </div>
-        </div>
-      </div>
 
-      {/* Tabs navigation */}
-      <div className="flex space-x-2 border-b border-slate-200 overflow-x-auto pb-1.5 scrollbar-thin">
-        {['dashboard', 'practice', 'leaderboard', 'bookmarks', 'profile'].map(tab => (
+        <div className="flex items-center space-x-2.5 shrink-0">
           <button
-            key={tab}
-            onClick={() => handleTabChange(tab)}
-            className={`px-5 py-3 rounded-xl text-sm font-semibold capitalize whitespace-nowrap transition-all ${activeTab === tab ? 'bg-primary text-white shadow-premium' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'}`}
+            type="button"
+            onClick={() => handleTabChange('practice')}
+            className="key key--primary text-xs"
           >
-            {tab}
+            Open practice arena
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => handleTabChange('leaderboard')}
+            className="key text-xs"
+          >
+            Rankings
+          </button>
+        </div>
       </div>
 
       {loading ? (
         <div className="py-20 flex flex-col items-center justify-center space-y-3">
-          <svg className="animate-spin h-10 w-10 text-primary" fill="none" viewBox="0 0 24 24">
+          <svg aria-hidden="true" className="animate-spin h-8 w-8 text-primary" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
           </svg>
-          <p className="text-xs font-semibold text-slate-400">Fetching genuine records from Firestore...</p>
+          <p className="text-xs font-medium text-slate-400">Loading student records…</p>
         </div>
       ) : dataError ? (
         <DataStateBanner
@@ -587,54 +609,54 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
 
           {/* TAB 1: DASHBOARD HOME */}
           {activeTab === 'dashboard' && (
-            <div className="space-y-6">
+            <div className="space-y-8">
               {/* KPI Summary Grid */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium bg-white text-left flex items-start space-x-3.5">
-                  <div className="p-3 rounded-xl bg-orange-500/10 text-orange-500">
-                    <span className="text-xl">🔥</span>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="cut p-5 text-left flex items-start space-x-3.5">
+                  <div className="p-2 rounded-md bg-slate-50 border border-slate-200 text-primary">
+                    <FiZap aria-hidden="true" className="w-4 h-4" />
                   </div>
                   <div>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Daily Streak</p>
-                    <p className="text-lg font-extrabold text-slate-800">{user?.currentStreak || 0} Days</p>
-                    <p className="text-[10px] text-slate-400 font-semibold mt-0.5">Longest: {user?.longestStreak || 0} Days</p>
+                    <p className="text-xs text-slate-500 font-medium">Daily streak</p>
+                    <p className="text-xl font-semibold text-slate-900 num mt-0.5">{user?.currentStreak || 0} {(user?.currentStreak || 0) === 1 ? 'day' : 'days'}</p>
+                    <p className="text-xs text-slate-400 mt-0.5">Best: {user?.longestStreak || 0} {(user?.longestStreak || 0) === 1 ? 'day' : 'days'}</p>
                   </div>
                 </div>
 
-                <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium bg-white text-left flex items-start space-x-3.5">
-                  <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-500">
-                    <span className="text-xl">🎯</span>
+                <div className="cut p-5 text-left flex items-start space-x-3.5">
+                  <div className="p-2 rounded-md bg-slate-50 border border-slate-200 text-success">
+                    <FiTarget aria-hidden="true" className="w-4 h-4" />
                   </div>
                   <div>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Accuracy Rate</p>
-                    <p className="text-lg font-extrabold text-slate-800">{averageAccuracy}%</p>
-                    <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
-                      {completedAttempts.length > 0 ? `Across ${completedAttempts.length} exam(s)` : 'No completed exams yet'}
+                    <p className="text-xs text-slate-500 font-medium">Accuracy rate</p>
+                    <p className="text-xl font-semibold text-slate-900 num mt-0.5">{averageAccuracy}%</p>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {completedAttempts.length > 0 ? `${completedAttempts.length} completed` : 'No exams yet'}
                     </p>
                   </div>
                 </div>
 
-                <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium bg-white text-left flex items-start space-x-3.5">
-                  <div className="p-3 rounded-xl bg-primary/10 text-primary">
-                    <span className="text-xl">💎</span>
+                <div className="cut p-5 text-left flex items-start space-x-3.5">
+                  <div className="p-2 rounded-md bg-slate-50 border border-slate-200 text-primary">
+                    <FiAward aria-hidden="true" className="w-4 h-4" />
                   </div>
                   <div>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Verified Score</p>
-                    <p className="text-lg font-extrabold text-slate-800">{verifiedXP} pts</p>
-                    <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
-                      Solved: {verifiedSolved} • Practice: {practiceProgress?.totalCorrect || 0}
+                    <p className="text-xs text-slate-500 font-medium">Verified score</p>
+                    <p className="text-xl font-semibold text-slate-900 num mt-0.5">{verifiedXP} pts</p>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Solved: {verifiedSolved}, Practice: {practiceProgress?.totalCorrect || 0}
                     </p>
                   </div>
                 </div>
 
-                <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium bg-white text-left flex items-start space-x-3.5">
-                  <div className="p-3 rounded-xl bg-purple-500/10 text-purple-500">
-                    <span className="text-xl">📝</span>
+                <div className="cut p-5 text-left flex items-start space-x-3.5">
+                  <div className="p-2 rounded-md bg-slate-50 border border-slate-200 text-slate-700">
+                    <FiFileText aria-hidden="true" className="w-4 h-4" />
                   </div>
                   <div>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Tests Taken</p>
-                    <p className="text-lg font-extrabold text-slate-800">{attempts.length} Exams</p>
-                    <p className="text-[10px] text-slate-400 font-semibold mt-0.5">Pending assigned: {pendingTestsCount}</p>
+                    <p className="text-xs text-slate-500 font-medium">Tests taken</p>
+                    <p className="text-xl font-semibold text-slate-900 num mt-0.5">{attempts.length} {attempts.length === 1 ? 'exam' : 'exams'}</p>
+                    <p className="text-xs text-slate-400 mt-0.5">Pending assigned: {pendingTestsCount}</p>
                   </div>
                 </div>
               </div>
@@ -642,7 +664,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
 
                 {/* Left Column */}
-                <div className="lg:col-span-8 space-y-8">
+                <div className="lg:col-span-8 min-w-0 space-y-8">
 
                   {/* Assigned Tests */}
                   <div className="space-y-4">
@@ -797,13 +819,17 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                       <div className="glass p-5 rounded-3xl border border-slate-200/50 shadow-premium">
                         <h4 className="text-xs font-bold text-slate-450 uppercase mb-4 text-center">Exam Answer Timeline</h4>
-                        <div className="h-56 flex items-center justify-center">
+                        <div className={barChartData ? 'relative w-full h-56' : 'h-56 flex items-center justify-center'}>
                           {barChartData ? (
                             <Bar
                               data={barChartData}
                               options={{
                                 responsive: true,
                                 maintainAspectRatio: false,
+                                scales: {
+                                  x: { offset: true },
+                                  y: { beginAtZero: true, ticks: { precision: 0 } }
+                                },
                                 plugins: { legend: { display: true, position: 'bottom' } }
                               }}
                             />
@@ -816,7 +842,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                       </div>
                       <div className="glass p-5 rounded-3xl border border-slate-200/50 shadow-premium">
                         <h4 className="text-xs font-bold text-slate-450 uppercase mb-4 text-center">Aptitude Subject Accuracy</h4>
-                        <div className="h-56 flex items-center justify-center">
+                        <div className={radarChartData ? 'relative w-full h-56' : 'h-56 flex items-center justify-center'}>
                           {radarChartData ? (
                             <Radar
                               data={radarChartData}
@@ -846,15 +872,15 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                     <div className="glass rounded-3xl border border-slate-200/60 overflow-hidden shadow-premium">
                       <div className="overflow-x-auto">
                         <table className="w-full text-sm text-left text-slate-500">
-                          <thead className="text-xs text-slate-400 uppercase bg-slate-50 border-b border-slate-100">
+                          <thead className="text-[11px] text-slate-400 uppercase bg-slate-50 border-b border-slate-100">
                             <tr>
-                              <th className="px-6 py-4.5 font-semibold">Test Title</th>
-                              <th className="px-6 py-4.5 font-semibold text-center">Status</th>
-                              <th className="px-6 py-4.5 font-semibold text-center">Score</th>
-                              <th className="px-6 py-4.5 font-semibold text-center">Accuracy</th>
-                              <th className="px-6 py-4.5 font-semibold text-center">Correct / Wrong</th>
-                              <th className="px-6 py-4.5 font-semibold text-center">Date</th>
-                              <th className="px-6 py-4.5 font-semibold text-right">Action</th>
+                              <th className="px-3.5 py-3 font-semibold">Test Title</th>
+                              <th className="px-2.5 py-3 font-semibold text-center">Status</th>
+                              <th className="px-2.5 py-3 font-semibold text-center">Score</th>
+                              <th className="px-2.5 py-3 font-semibold text-center">Accuracy</th>
+                              <th className="px-2.5 py-3 font-semibold text-center">Correct / Wrong</th>
+                              <th className="px-2.5 py-3 font-semibold text-center">Date</th>
+                              <th className="px-3.5 py-3 font-semibold text-right whitespace-nowrap">Action</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -862,43 +888,43 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                               const isTerminated = att.status === 'Terminated – Rule Violation';
                               return (
                                 <tr key={att.id} className="hover:bg-slate-50/50 transition-colors">
-                                  <td className="px-6 py-4 font-bold text-slate-800">{att.testTitle}</td>
-                                  <td className="px-6 py-4 text-center">
-                                    <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold ${isTerminated ? 'bg-rose-500/10 text-rose-600 border border-rose-200' : 'bg-emerald-500/10 text-emerald-600'}`}>
+                                  <td className="px-3.5 py-3 text-xs font-bold text-slate-800">{att.testTitle}</td>
+                                  <td className="px-2.5 py-3 text-center whitespace-nowrap">
+                                    <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${isTerminated ? 'bg-rose-500/10 text-rose-600 border border-rose-200' : 'bg-emerald-500/10 text-emerald-600'}`}>
                                       {isTerminated ? 'Terminated' : 'Completed'}
                                     </span>
                                   </td>
-                                  <td className="px-6 py-4 text-center font-semibold text-slate-800">
-                                    {att.score}/{att.totalMarks} <span className="text-xs text-slate-400 font-normal">({att.percentage}%)</span>
+                                  <td className="px-2.5 py-3 text-center text-xs font-semibold text-slate-800 whitespace-nowrap">
+                                    {att.score}/{att.totalMarks} <span className="text-[11px] text-slate-400 font-normal">({att.percentage}%)</span>
                                   </td>
-                                  <td className="px-6 py-4 text-center">
-                                    <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-500">
+                                  <td className="px-2.5 py-3 text-center whitespace-nowrap">
+                                    <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-500">
                                       {att.accuracy}%
                                     </span>
                                   </td>
-                                  <td className="px-6 py-4 text-center text-xs font-medium">
+                                  <td className="px-2.5 py-3 text-center text-[11px] font-medium whitespace-nowrap">
                                     <span className="text-emerald-600 font-bold">{att.correctCount || 0} Correct</span>
-                                    <span className="text-slate-300 mx-1.5">•</span>
+                                    <span className="text-slate-300 mx-1">•</span>
                                     <span className="text-rose-500 font-bold">{att.wrongCount || 0} Wrong</span>
                                   </td>
-                                  <td className="px-6 py-4 text-center text-xs font-medium">
-                                    <span className="flex items-center justify-center">
-                                      <FiCalendar className="mr-1.5 text-slate-400" />
+                                  <td className="px-2.5 py-3 text-center text-[11px] font-medium whitespace-nowrap">
+                                    <span className="inline-flex items-center justify-center">
+                                      <FiCalendar className="mr-1 text-slate-400" />
                                       {new Date(att.submittedAt).toLocaleDateString()}
                                     </span>
                                   </td>
-                                  <td className="px-6 py-4 text-right">
-                                    <div className="flex items-center justify-end space-x-3">
+                                  <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center justify-end space-x-2">
                                       <button
                                         onClick={() => navigate(`/student/test/${att.testId}/result`, { state: { attempt: att } })}
-                                        className="text-primary hover:text-primary-dark font-bold text-xs"
+                                        className="text-primary hover:text-primary-dark font-bold text-xs whitespace-nowrap"
                                       >
                                         View Result
                                       </button>
                                       <span className="text-slate-200">|</span>
                                       <button
                                         onClick={() => navigate(`/student/test/${att.testId}/review`, { state: { attempt: att } })}
-                                        className="text-slate-600 hover:text-primary font-bold text-xs flex items-center space-x-1"
+                                        className="text-slate-600 hover:text-primary font-bold text-xs inline-flex items-center space-x-0.5 whitespace-nowrap"
                                       >
                                         <span>Review</span>
                                         <FiChevronRight className="w-3.5 h-3.5" />
@@ -984,7 +1010,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                             <span className={`w-5.5 h-5.5 rounded-full flex items-center justify-center text-[10px] font-extrabold ${idx === 0 ? 'bg-amber-400/20 text-amber-500' : idx === 1 ? 'bg-slate-355/20 text-slate-400' : 'bg-orange-400/20 text-orange-500'}`}>
                               {idx + 1}
                             </span>
-                            <img src={lead.avatar} alt={lead.name} className="w-9 h-9 rounded-xl object-cover bg-slate-100 border" />
+                            <UserAvatar name={lead.name} src={lead.avatar} size="md" />
                             <span className={`text-xs font-bold truncate ${lead.isCurrentUser ? 'text-slate-800 font-extrabold' : 'text-slate-650'}`}>
                               {lead.name} {lead.isCurrentUser && '(You)'}
                             </span>
@@ -1005,7 +1031,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
             </div>
           )}
 
-          {/* TAB 2: PRACTICE ARENA (REAL FIRESTORE QUESTIONS & PROGRESS) */}
+          {/* TAB 2: PRACTICE ARENA (DATABASE QUESTIONS & PROGRESS) */}
           {activeTab === 'practice' && (
             <div className="space-y-6">
               {practiceSession ? (
@@ -1127,10 +1153,11 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                             </button>
                             {practiceSession.index < practiceSession.questions.length - 1 ? (
                               <button
+                                type="button"
                                 onClick={() => navigatePractice(1)}
-                                className="px-5 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark"
+                                className="key key--primary text-xs"
                               >
-                                Next Question →
+                                Next question
                               </button>
                             ) : (
                               <button
@@ -1154,7 +1181,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                         Topic-wise Practice Arena
                       </h2>
                       <p className="text-sm text-slate-500 leading-relaxed">
-                        Practice directly from your institution's Firestore question bank ({questions.length} active questions). Practice progress is persisted separately from official mock exam scores.
+                        Practice directly from your institution's question bank ({questions.length} active questions). Practice progress is persisted separately from official mock exam scores.
                       </p>
                     </div>
                     <div className="glass px-4 py-3 rounded-2xl border border-slate-200/60 text-xs font-semibold text-slate-600">
@@ -1257,7 +1284,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                     <DataStateBanner
                       status="empty"
                       title="No Practice Questions Available"
-                      message="No active questions have been added to the Firestore question bank yet."
+                      message="No active questions have been added to the question bank yet."
                     />
                   ) : (
                     <>
@@ -1391,17 +1418,17 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
                     <tbody className="divide-y divide-slate-100">
                       {leaderboard.map((lead) => (
                         <tr key={lead.uid} className={`transition-colors ${lead.isCurrentUser ? 'bg-primary/5 hover:bg-primary/10' : 'hover:bg-slate-50/50'}`}>
-                          <td className="px-6 py-4 text-center font-extrabold text-slate-800">
-                            {lead.rank === 1 ? '🥇' : lead.rank === 2 ? '🥈' : lead.rank === 3 ? '🥉' : lead.rank}
+                          <td className="px-6 py-4 text-center font-semibold font-mono text-slate-800 num">
+                            #{lead.rank}
                           </td>
                           <td className="px-6 py-4 flex items-center space-x-3.5">
-                            <img src={lead.avatar} alt={lead.name} className="w-10 h-10 rounded-xl object-cover bg-slate-100 border border-slate-200" />
+                            <UserAvatar name={lead.name} src={lead.avatar} size="md" />
                             <div>
-                              <span className={`font-bold block leading-none mb-1 ${lead.isCurrentUser ? 'text-primary' : 'text-slate-800'}`}>
+                              <span className={`font-semibold block leading-none mb-1 ${lead.isCurrentUser ? 'text-primary' : 'text-slate-900'}`}>
                                 {lead.name} {lead.isCurrentUser && '(You)'}
                               </span>
                               {lead.department && (
-                                <span className="text-[10px] text-slate-400 font-medium">{lead.department}</span>
+                                <span className="text-xs text-slate-500 font-normal">{lead.department}</span>
                               )}
                             </div>
                           </td>
@@ -1429,7 +1456,7 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
             <div className="space-y-6">
               <div className="max-w-2xl text-left space-y-1">
                 <h2 className="text-2xl font-extrabold font-manrope text-slate-800">Bookmarked Questions</h2>
-                <p className="text-sm text-slate-500">Questions flagged during tests or practice, persisted to your Firestore account.</p>
+                <p className="text-sm text-slate-500">Questions flagged during tests or practice, saved to your student profile.</p>
               </div>
 
               <div className="space-y-5">
@@ -1526,33 +1553,29 @@ const StudentDashboard = ({ activeTab: initialTab }) => {
               )}
 
               <form onSubmit={handleSaveProfile} className="space-y-5">
-                <div className="flex flex-col items-center mb-6">
-                  <img
-                    src={profileAvatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(user?.name || user?.email || 'student')}`}
-                    alt={user?.name}
-                    className="w-20 h-20 rounded-2xl object-cover bg-primary/10 border border-primary/20 mb-3"
-                  />
-                  <label className="text-xs font-semibold text-primary hover:underline cursor-pointer">
-                    Avatar Link (Dicebear/Gravatar)
+                <div className="flex flex-col items-center mb-6 space-y-3">
+                  <UserAvatar name={user?.name} src={profileAvatar} size="lg" />
+                  <label className="text-xs font-medium text-primary">
+                    Custom photo URL (optional)
                     <input
                       type="text"
                       value={profileAvatar}
                       onChange={(e) => setProfileAvatar(e.target.value)}
-                      placeholder="https://api.dicebear.com/..."
-                      className="mt-2 w-full p-2 border border-slate-200 bg-white/40 rounded-xl text-center text-[10px] focus:outline-none"
+                      placeholder="https://example.com/photo.jpg"
+                      className="mt-2 w-full p-2 border border-slate-200 bg-background rounded-md text-center text-xs focus:outline-none"
                     />
                   </label>
                 </div>
 
                 {/* Streak Info */}
-                <div className="grid grid-cols-2 gap-4 p-4 mb-6 rounded-2xl bg-slate-50/50 border border-slate-200/30 text-center">
-                  <div className="text-left px-4 border-r border-slate-205">
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider font-manrope">Current Streak</p>
-                    <p className="text-base font-extrabold text-slate-800">🔥 {user?.currentStreak || 0} Days</p>
+                <div className="grid grid-cols-2 gap-4 p-4 mb-6 rounded-md bg-slate-50 border border-slate-200 text-center">
+                  <div className="text-left px-4 border-r border-slate-200">
+                    <p className="text-xs text-slate-500 font-medium">Current streak</p>
+                    <p className="text-base font-semibold text-slate-900 num mt-0.5">{user?.currentStreak || 0} {(user?.currentStreak || 0) === 1 ? 'day' : 'days'}</p>
                   </div>
                   <div className="text-left px-4">
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider font-manrope">Longest Streak</p>
-                    <p className="text-base font-extrabold text-slate-800">⚡ {user?.longestStreak || 0} Days</p>
+                    <p className="text-xs text-slate-500 font-medium">Longest streak</p>
+                    <p className="text-base font-semibold text-slate-900 num mt-0.5">{user?.longestStreak || 0} {(user?.longestStreak || 0) === 1 ? 'day' : 'days'}</p>
                   </div>
                 </div>
 

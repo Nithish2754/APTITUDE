@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { FiMenu, FiX, FiLogOut, FiLayout } from 'react-icons/fi';
 import StreakBadge from './StreakBadge';
+import UserAvatar from './UserAvatar';
 
 const Navbar = () => {
   const { user, logout } = useAuth();
@@ -10,7 +11,6 @@ const Navbar = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
-  // Always enforce light mode — no dark class ever added
   useEffect(() => {
     document.body.classList.remove('dark');
     document.documentElement.classList.remove('dark');
@@ -20,123 +20,102 @@ const Navbar = () => {
   const handleLogout = async () => {
     try {
       const role = user?.role;
-      
-      // Navigate to public landing page BEFORE clearing auth state
-      // This prevents ProtectedRoute from intercepting the null user and redirecting to /login
-      if (role !== 'admin') {
-        navigate('/');
-      }
-      
+      if (role !== 'admin') navigate('/');
       await logout();
-      
-      if (role === 'admin') {
-        navigate('/login');
-      }
+      if (role === 'admin') navigate('/login');
     } catch (err) {
       console.error('Logout failed:', err);
     }
   };
 
   const navLinks = [
-    { name: 'Home', path: '/' },
-    { name: 'About', path: '/#about' },
-    { name: 'Features', path: '/#features' },
-    { name: 'Dashboard', path: user ? `/${user.role}` : '/login', authRequired: true }
+    { name: 'Domains', path: '/#domains' },
+    { name: 'Workflow', path: '/#workflow' },
+    { name: 'Questions', path: '/#faq' },
   ];
 
   return (
-    <nav className={user ? "relative bg-white z-50" : "fixed top-0 left-0 right-0 z-50 glass-nav"}>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-20">
-
-          {/* Logo */}
-          <Link to="/" className="flex items-center space-x-3">
-            <img src="/logo.png" alt="AptiNexus" className="h-10 w-auto object-contain" />
+    <nav className="sticky top-0 z-50 bg-background border-b border-slate-200">
+      <div className="container">
+        <div className="flex items-center justify-between h-16">
+          {/* Wordmark */}
+          <Link to="/" aria-label="AptiNexus Home" className="flex items-center space-x-2.5">
+            <img src="/logo.png" alt="" width={32} height={32} className="h-8 w-8 object-contain" />
+            <span className="text-base font-semibold text-slate-900 font-manrope tracking-tight">
+              AptiNexus
+            </span>
           </Link>
 
-          {/* Desktop Nav Links */}
+          {/* Desktop Navigation */}
           {!user && (
             <div className="hidden md:flex items-center space-x-8">
-            {navLinks.map((link) => {
-              if (link.authRequired && !user) return null;
-              if (link.studentOnly && (!user || user.role !== 'student')) return null;
-              return (
-                <Link
+              {navLinks.map((link) => (
+                <a
                   key={link.name}
-                  to={link.path}
-                  className="font-semibold text-slate-600 hover:text-primary transition-colors duration-200 text-sm"
+                  href={link.path}
+                  className="text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap"
                 >
                   {link.name}
-                </Link>
-              );
-            })}
-          </div>
+                </a>
+              ))}
+            </div>
           )}
 
-          {/* Right Side */}
-          <div className="hidden md:flex items-center space-x-4">
-            {user && user.role === 'student' && (
-              <StreakBadge user={user} />
-            )}
+          {/* Right Controls */}
+          <div className="hidden md:flex items-center space-x-3">
+            {user && user.role === 'student' && <StreakBadge user={user} />}
             {user ? (
               <div className="relative">
                 <button
+                  type="button"
                   onClick={() => setDropdownOpen(!dropdownOpen)}
-                  className="flex items-center space-x-3 p-1.5 pr-4 rounded-2xl bg-white border border-slate-200 shadow-premium hover:shadow-md hover:border-primary/30 transition-all duration-200"
+                  className="key px-3 py-1.5"
                 >
-                  <img
-                    src={user.avatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(user.name)}`}
-                    alt={user.name}
-                    className="w-9 h-9 rounded-xl object-cover bg-primary/10 border border-primary/20"
-                  />
-                  <div className="text-left">
-                    <p className="text-xs font-bold text-slate-800 leading-tight">{user.name}</p>
-                    <p className="text-[10px] text-primary font-semibold capitalize">{user.role}</p>
-                  </div>
+                  <UserAvatar name={user.name} src={user.avatar} size="sm" />
+                  <span className="text-xs font-semibold text-slate-900">{user.name}</span>
                 </button>
 
                 {dropdownOpen && (
                   <>
                     <div className="fixed inset-0 z-10" onClick={() => setDropdownOpen(false)} />
-                    <div className="absolute right-0 mt-3 w-56 rounded-2xl bg-white border border-slate-200 shadow-premium p-2 z-20">
-                      <div className="px-3 py-2.5">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Signed in as</p>
-                        <p className="text-sm font-semibold text-slate-800 truncate mt-0.5">{user.email}</p>
+                    <div className="cut absolute right-0 mt-2 w-56 shadow-lg p-1.5 z-20">
+                      <div className="px-3 py-2 border-b border-slate-200 text-left">
+                        <p className="text-xs text-slate-500">Signed in</p>
+                        <p className="text-xs font-semibold text-slate-900 truncate mt-0.5">{user.email}</p>
                       </div>
-                      <div className="h-px bg-slate-100 my-1" />
                       <Link
                         to={`/${user.role}`}
-                        className="flex items-center space-x-2.5 px-3.5 py-2.5 text-sm rounded-xl text-slate-600 hover:bg-primary/5 hover:text-primary transition-all duration-150"
+                        className="flex items-center space-x-2 px-3 py-2 mt-1 text-xs font-medium rounded-md text-slate-700 hover:bg-slate-50 transition-colors"
                         onClick={() => setDropdownOpen(false)}
                       >
-                        <FiLayout className="w-4 h-4" />
-                        <span>Go to Dashboard</span>
+                        <FiLayout aria-hidden="true" className="w-3.5 h-3.5" />
+                        <span>Open workspace</span>
                       </Link>
                       <button
+                        type="button"
                         onClick={() => { setDropdownOpen(false); handleLogout(); }}
-                        className="w-full flex items-center space-x-2.5 px-3.5 py-2.5 text-sm rounded-xl text-danger hover:bg-rose-50 transition-all duration-150 text-left"
+                        className="w-full flex items-center space-x-2 px-3 py-2 text-xs font-medium rounded-md text-danger hover:bg-slate-50 text-left transition-colors"
                       >
-                        <FiLogOut className="w-4 h-4" />
-                        <span>Log Out</span>
+                        <FiLogOut aria-hidden="true" className="w-3.5 h-3.5" />
+                        <span>Sign out</span>
                       </button>
                     </div>
                   </>
                 )}
               </div>
             ) : (
-              <div className="flex items-center space-x-3">
+              <div className="flex items-center space-x-2.5">
                 <Link
                   to="/login"
-                  className="px-5 py-2.5 rounded-xl font-semibold text-slate-600 hover:text-primary transition-all duration-200 text-sm"
+                  className="px-4 py-2 rounded-md text-sm font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap"
                 >
-                  Log In
+                  Sign in
                 </Link>
                 <Link
                   to="/register"
-                  className="px-5 py-2.5 rounded-xl text-sm font-bold text-white shadow-premium hover:shadow-glow transition-all duration-200"
-                  style={{ background: 'linear-gradient(135deg, #3B4FE8, #7B3FF2)' }}
+                  className="key key--primary px-4 text-sm whitespace-nowrap"
                 >
-                  Get Started
+                  Register
                 </Link>
               </div>
             )}
@@ -145,10 +124,12 @@ const Navbar = () => {
           {/* Mobile Hamburger */}
           <div className="flex items-center md:hidden">
             <button
+              type="button"
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-xl bg-slate-100 text-slate-600 hover:bg-primary/10 hover:text-primary transition-all"
+              className="key p-2"
             >
-              {mobileMenuOpen ? <FiX className="w-5 h-5" /> : <FiMenu className="w-5 h-5" />}
+              {mobileMenuOpen ? <FiX aria-hidden="true" className="w-5 h-5" /> : <FiMenu aria-hidden="true" className="w-5 h-5" />}
             </button>
           </div>
         </div>
@@ -156,80 +137,54 @@ const Navbar = () => {
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden bg-white border-t border-slate-100 py-4 px-6 space-y-4 shadow-xl">
+        <div className="md:hidden bg-background border-t border-slate-200 py-4 px-4 space-y-3">
           {!user && (
             <div className="flex flex-col space-y-1">
-            {navLinks.map((link) => {
-              if (link.authRequired && !user) return null;
-              if (link.studentOnly && (!user || user.role !== 'student')) return null;
-              return (
-                <Link
+              {navLinks.map((link) => (
+                <a
                   key={link.name}
-                  to={link.path}
-                  className="py-2.5 px-3 rounded-xl font-semibold text-slate-600 hover:bg-primary/5 hover:text-primary transition-all text-sm"
+                  href={link.path}
+                  className="py-2.5 px-3 rounded-md font-medium text-slate-700 hover:bg-slate-50 text-sm text-left"
                   onClick={() => setMobileMenuOpen(false)}
                 >
                   {link.name}
-                </Link>
-              );
-            })}
-          </div>
+                </a>
+              ))}
+            </div>
           )}
 
-          {!user && <div className="h-px bg-slate-100" />}
-
           {user ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between p-2">
-                <div className="flex items-center space-x-3">
-                  <img
-                    src={user.avatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(user.name)}`}
-                    alt={user.name}
-                    className="w-10 h-10 rounded-xl border border-primary/20"
-                  />
-                  <div>
-                    <p className="text-sm font-bold text-slate-800">{user.name}</p>
-                    <p className="text-xs text-primary font-semibold capitalize">{user.role}</p>
-                  </div>
-                </div>
-                {user.role === 'student' && (
-                  <StreakBadge user={user} compact={true} />
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Link
-                  to={`/${user.role}`}
-                  className="flex items-center justify-center space-x-1.5 p-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:border-primary hover:text-primary transition-all"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  <FiLayout className="w-4 h-4" />
-                  <span>Dashboard</span>
-                </Link>
-                <button
-                  onClick={() => { setMobileMenuOpen(false); handleLogout(); }}
-                  className="flex items-center justify-center space-x-1.5 p-2.5 rounded-xl bg-danger text-white text-sm font-semibold hover:bg-red-600 transition-all"
-                >
-                  <FiLogOut className="w-4 h-4" />
-                  <span>Log Out</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col space-y-2">
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200">
               <Link
-                to="/login"
-                className="w-full text-center py-2.5 rounded-xl font-semibold border border-slate-200 text-slate-600 hover:border-primary hover:text-primary transition-all text-sm"
+                to={`/${user.role}`}
+                className="key text-xs"
                 onClick={() => setMobileMenuOpen(false)}
               >
-                Log In
+                Workspace
+              </Link>
+              <button
+                type="button"
+                onClick={() => { setMobileMenuOpen(false); handleLogout(); }}
+                className="key text-xs text-danger"
+              >
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200">
+              <Link
+                to="/login"
+                className="key text-sm"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                Sign in
               </Link>
               <Link
                 to="/register"
-                className="w-full text-center py-2.5 rounded-xl font-bold text-white shadow-premium text-sm"
-                style={{ background: 'linear-gradient(135deg, #3B4FE8, #7B3FF2)' }}
+                className="key key--primary text-sm"
                 onClick={() => setMobileMenuOpen(false)}
               >
-                Sign Up Free
+                Register
               </Link>
             </div>
           )}

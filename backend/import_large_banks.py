@@ -1,22 +1,13 @@
-r"""
-Validated Idempotent Importer for Large-Scale Verbal Ability & Data Interpretation Banks.
-
-Usage:
-  .\venv2\Scripts\python.exe import_large_banks.py --dry-run
-  .\venv2\Scripts\python.exe import_large_banks.py --commit
+"""
+Validated Large-Scale Verbal Ability & Data Interpretation Bank Builder for SQLite seeding.
 """
 
 from __future__ import annotations
 
-import argparse
-import sys
 from collections import Counter
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from firebase_admin import firestore as fb_firestore
-
 from di_bank_generator import build_all_di
-from firebase_admin_service import get_firestore_client
 from verbal_bank_part1 import (
     build_critical_reasoning_questions,
     build_grammar_questions,
@@ -219,186 +210,8 @@ def validate_banks(
     return errors
 
 
-def _audit_live_firestore(db) -> Dict[str, Any]:
-    existing_q_ids: Set[str] = set()
-    existing_stems: Set[Tuple[str, str, str]] = set()
-    existing_g_ids: Set[str] = set()
-    cat_counts: Counter = Counter()
-    topic_counts: Dict[str, Counter] = {"Verbal Ability": Counter(), "Data Interpretation": Counter()}
-    diff_counts: Dict[str, Counter] = {"Verbal Ability": Counter(), "Data Interpretation": Counter()}
-    group_cat_counts: Counter = Counter()
-    leaked = 0
-
-    for gdoc in db.collection("questionGroups").stream():
-        gd = gdoc.to_dict() or {}
-        existing_g_ids.add(gdoc.id)
-        group_cat_counts[gd.get("category", "Unknown")] += 1
-
-    for qdoc in db.collection("questions").stream():
-        qd = qdoc.to_dict() or {}
-        existing_q_ids.add(qdoc.id)
-        cat = qd.get("category", "Unknown")
-        topic = qd.get("topic", "Unknown")
-        diff = qd.get("difficulty", "Medium")
-        stem = " ".join(str(qd.get("question", "")).lower().split())
-        existing_stems.add((cat, topic, stem))
-        cat_counts[cat] += 1
-        if cat in topic_counts:
-            topic_counts[cat][topic] += 1
-            diff_counts[cat][diff] += 1
-        if "correctAnswer" in qd or "explanation" in qd:
-            leaked += 1
-
-    return {
-        "existing_q_ids": existing_q_ids,
-        "existing_stems": existing_stems,
-        "existing_g_ids": existing_g_ids,
-        "cat_counts": dict(cat_counts),
-        "topic_counts": {k: dict(v) for k, v in topic_counts.items()},
-        "diff_counts": {k: dict(v) for k, v in diff_counts.items()},
-        "group_cat_counts": dict(group_cat_counts),
-        "leaked": leaked,
-        "total_questions": len(existing_q_ids),
-        "total_groups": len(existing_g_ids),
-    }
-
-
-def run_import(commit: bool = False) -> int:
-    db = get_firestore_client()
-    pre = _audit_live_firestore(db)
-
-    groups, questions = build_raw_expansion_payload()
-    calibrate_verbal_difficulties(questions, pre["diff_counts"].get("Verbal Ability", {}))
-
-    errors = validate_banks(groups, questions, existing_group_ids=pre["existing_g_ids"])
-    if errors:
-        print(f"VALIDATION FAILED ({len(errors)} errors):")
-        for e in errors[:25]:
-            print(f"  - {e}")
-        return 1
-
-    new_groups = [g for g in groups if g["id"] not in pre["existing_g_ids"]]
-    new_questions: List[Dict[str, Any]] = []
-    skipped_dups = 0
-    for q in questions:
-        stem_key = (q["category"], q["topic"], " ".join(q["question"].lower().split()))
-        if q["id"] in pre["existing_q_ids"] or stem_key in pre["existing_stems"]:
-            skipped_dups += 1
-            continue
-        new_questions.append(q)
-
-    print("=== VALIDATION & DIFF SUMMARY ===")
-    print(f"Validation Errors:        0 (all {len(groups)} groups & {len(questions)} questions valid)")
-    print(f"Live Existing Questions:  {pre['total_questions']} ({pre['cat_counts']})")
-    print(f"Live Existing Groups:     {pre['total_groups']} ({pre['group_cat_counts']})")
-    print(f"New Groups To Import:     {len(new_groups)} (already present: {len(groups) - len(new_groups)})")
-    print(f"New Questions To Import:  {len(new_questions)} (duplicates skipped: {skipped_dups})")
-
-    if not commit:
-        # Show projected distributions
-        proj_diff = {
-            c: Counter(pre["diff_counts"].get(c, {}))
-            for c in ("Verbal Ability", "Data Interpretation")
-        }
-        proj_topic = {
-            c: Counter(pre["topic_counts"].get(c, {}))
-            for c in ("Verbal Ability", "Data Interpretation")
-        }
-        for q in new_questions:
-            c = q["category"]
-            proj_diff[c][q["difficulty"]] += 1
-            proj_topic[c][q["topic"]] += 1
-        print("\nProjected Verbal Topics:", dict(proj_topic["Verbal Ability"]))
-        print("Projected Verbal Diffs: ", dict(proj_diff["Verbal Ability"]))
-        print("Projected DI Topics:    ", dict(proj_topic["Data Interpretation"]))
-        print("Projected DI Diffs:     ", dict(proj_diff["Data Interpretation"]))
-        print("\nDry run complete. Re-run with --commit to write to Firestore.")
-        return 0
-
-    batch = db.batch()
-    ops = 0
-    batches_committed = 0
-
-    for g in new_groups:
-        g_doc = {**g, "createdBy": "large_bank_importer_v1", "updatedAt": fb_firestore.SERVER_TIMESTAMP}
-        batch.set(db.collection("questionGroups").document(g["id"]), g_doc)
-        ops += 1
-        if ops >= 380:
-            batch.commit()
-            batches_committed += 1
-            batch = db.batch()
-            ops = 0
-
-    for q in new_questions:
-        public_doc: Dict[str, Any] = {
-            "id": q["id"],
-            "category": q["category"],
-            "topic": q["topic"],
-            "subtopic": q["subtopic"],
-            "questionType": q["questionType"],
-            "difficulty": q["difficulty"],
-            "question": q["question"],
-            "options": q["options"],
-            "marks": int(q["marks"]),
-            "negativeMarks": float(q["negativeMarks"]),
-            "timeLimit": int(q["timeLimit"]),
-            "tags": [q["category"], q["topic"], q["subtopic"]],
-            "status": q.get("status", "Active"),
-            "createdBy": "large_bank_importer_v1",
-            "createdAt": fb_firestore.SERVER_TIMESTAMP,
-        }
-        for ref_key in ("groupId", "passageId", "datasetId", "puzzleId", "blankLabel", "numericalTolerance"):
-            if ref_key in q:
-                public_doc[ref_key] = q[ref_key]
-
-        key_doc: Dict[str, Any] = {
-            "questionId": q["id"],
-            "correctAnswer": q["correctAnswer"],
-            "explanation": q["explanation"],
-            "marks": int(q["marks"]),
-            "negativeMarks": float(q["negativeMarks"]),
-            "category": q["category"],
-            "topic": q["topic"],
-            "subtopic": q["subtopic"],
-            "questionType": q["questionType"],
-            "difficulty": q["difficulty"],
-            "department": "",
-            "updatedAt": fb_firestore.SERVER_TIMESTAMP,
-        }
-        if "numericalTolerance" in q:
-            key_doc["numericalTolerance"] = float(q["numericalTolerance"])
-
-        batch.set(db.collection("questions").document(q["id"]), public_doc)
-        batch.set(db.collection("questionAnswerKeys").document(q["id"]), key_doc)
-        ops += 2
-
-        if ops >= 380:
-            batch.commit()
-            batches_committed += 1
-            batch = db.batch()
-            ops = 0
-
-    if ops > 0:
-        batch.commit()
-        batches_committed += 1
-
-    post = _audit_live_firestore(db)
-    print(f"\nCOMMITTED {len(new_groups)} groups and {len(new_questions)} questions in {batches_committed} batches.")
-    print("=== POST-IMPORT LIVE FIRESTORE VERIFICATION ===")
-    print(f"Total Questions:          {post['total_questions']}")
-    print(f"By Category:              {post['cat_counts']}")
-    print(f"Total Groups:             {post['total_groups']} ({post['group_cat_counts']})")
-    print(f"Verbal Topics:            {post['topic_counts']['Verbal Ability']}")
-    print(f"Verbal Difficulties:      {post['diff_counts']['Verbal Ability']}")
-    print(f"DI Topics:                {post['topic_counts']['Data Interpretation']}")
-    print(f"DI Difficulties:          {post['diff_counts']['Data Interpretation']}")
-    print(f"Leaked Answer Keys Check: {post['leaked']}")
-    return 0
-
-
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Validate and import large Verbal & DI banks.")
-    parser.add_argument("--commit", action="store_true", help="Actually write new records to Firestore.")
-    parser.add_argument("--dry-run", action="store_true", help="Validate and print diff without writing.")
-    args = parser.parse_args()
-    sys.exit(run_import(commit=bool(args.commit and not args.dry_run)))
+    groups, questions = build_raw_expansion_payload()
+    calibrate_verbal_difficulties(questions, {})
+    errs = validate_banks(groups, questions)
+    print(f"Validated {len(groups)} groups and {len(questions)} questions (errors={len(errs)}).")

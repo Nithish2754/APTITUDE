@@ -2,7 +2,6 @@ import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
-// Eager lightweight public entry & layouts
 import LandingPage        from '../pages/LandingPage';
 import Login              from '../pages/Login';
 import Register           from '../pages/Register';
@@ -12,7 +11,6 @@ import EmailVerification  from '../pages/EmailVerification';
 import DashboardLayout    from '../layouts/DashboardLayout';
 import HODLayout          from '../layouts/HODLayout';
 
-// Route-level code-split heavy modules (Student, Exam, Faculty, HOD, Admin)
 const StudentDashboard      = lazy(() => import('../pages/student/StudentDashboard'));
 const TestFlow              = lazy(() => import('../pages/student/TestFlow'));
 const ResultPage            = lazy(() => import('../pages/student/ResultPage'));
@@ -24,14 +22,11 @@ const HODDashboard          = lazy(() => import('../pages/hod/HODDashboard'));
 const AdminDashboard        = lazy(() => import('../pages/admin/AdminDashboard'));
 
 const RouteLoader = () => (
-  <div className="min-h-[60vh] flex items-center justify-center">
-    <div className="h-9 w-9 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
+  <div className="min-h-[60vh] bg-white flex items-center justify-center">
+    <div className="h-8 w-8 rounded-full border-2 border-slate-200 border-t-blue-700 animate-spin" />
   </div>
 );
 
-// ─── Route Guards ────────────────────────────────────────────────────────────
-
-/** Redirects unauthenticated users to /login and unverified users to /email-verification */
 const ProtectedRoute = ({ children }) => {
   const { user } = useAuth() || {};
   if (!user) return <Navigate to="/login" replace />;
@@ -39,7 +34,6 @@ const ProtectedRoute = ({ children }) => {
   return children;
 };
 
-/** Allows only specific roles; others are redirected to their own dashboard */
 const RoleRoute = ({ children, allowedRoles }) => {
   const { user } = useAuth() || {};
   if (!user) return <Navigate to="/login" replace />;
@@ -48,12 +42,6 @@ const RoleRoute = ({ children, allowedRoles }) => {
   return children;
 };
 
-/**
- * Admin-only guard.
- * - Not logged in → /login
- * - Logged in but not admin → their own dashboard
- * - Admin → render children
- */
 const AdminRoute = ({ children }) => {
   const { user } = useAuth() || {};
   if (!user)                 return <Navigate to="/login" replace />;
@@ -62,9 +50,6 @@ const AdminRoute = ({ children }) => {
   return children;
 };
 
-/**
- * Redirects already-logged-in users away from public auth pages.
- */
 const GuestRoute = ({ children }) => {
   const { user } = useAuth() || {};
   if (user) {
@@ -76,23 +61,18 @@ const GuestRoute = ({ children }) => {
   return children;
 };
 
-// ─── App Routes ──────────────────────────────────────────────────────────────
-
 const AppRoutes = () => (
   <Suspense fallback={<RouteLoader />}>
     <Routes>
-
-      {/* ── Landing ──────────────────────────────────── */}
       <Route path="/" element={<LandingPage />} />
 
-      {/* ── Auth (student / faculty) ─────────────────── */}
       <Route path="/login"              element={<GuestRoute><Login /></GuestRoute>} />
       <Route path="/register"           element={<GuestRoute><Register /></GuestRoute>} />
       <Route path="/forgot-password"    element={<ForgotPassword />} />
       <Route path="/reset-password"     element={<ResetPassword />} />
       <Route path="/email-verification" element={<EmailVerification />} />
 
-      {/* ── Student ──────────────────────────────────── */}
+      {/* Student */}
       <Route path="/student" element={
         <ProtectedRoute>
           <RoleRoute allowedRoles={['student']}>
@@ -101,14 +81,14 @@ const AppRoutes = () => (
         </ProtectedRoute>
       }>
         <Route index               element={<StudentDashboard />} />
-        <Route path="dashboard"    element={<StudentDashboard />} />
-        <Route path="profile"      element={<StudentDashboard activeTab="profile" />} />
+        <Route path="dashboard"    element={<StudentDashboard activeTab="dashboard" />} />
         <Route path="practice"     element={<StudentDashboard activeTab="practice" />} />
         <Route path="leaderboard"  element={<StudentDashboard activeTab="leaderboard" />} />
         <Route path="bookmarks"    element={<StudentDashboard activeTab="bookmarks" />} />
+        <Route path="profile"      element={<StudentDashboard activeTab="profile" />} />
       </Route>
 
-      {/* Student exam (full-screen, no sidebar) */}
+      {/* Student Exam / Result / Review (focused workspace) */}
       <Route path="/student/test/:testId/exam" element={
         <ProtectedRoute><RoleRoute allowedRoles={['student']}><TestFlow /></RoleRoute></ProtectedRoute>
       } />
@@ -119,7 +99,7 @@ const AppRoutes = () => (
         <ProtectedRoute><RoleRoute allowedRoles={['student']}><QuestionReview /></RoleRoute></ProtectedRoute>
       } />
 
-      {/* ── Faculty ──────────────────────────────────── */}
+      {/* Faculty */}
       <Route path="/faculty" element={
         <ProtectedRoute>
           <RoleRoute allowedRoles={['faculty']}>
@@ -134,7 +114,7 @@ const AppRoutes = () => (
         <Route path="results"   element={<StudentResultsManager />} />
       </Route>
 
-      {/* ── HOD ─────────────────────────────────────── */}
+      {/* HOD */}
       <Route path="/hod" element={
         <ProtectedRoute>
           <RoleRoute allowedRoles={['hod']}>
@@ -150,10 +130,12 @@ const AppRoutes = () => (
         <Route path="questions" element={<HODDashboard activeTab="question-bank" />} />
         <Route path="tests"     element={<HODDashboard activeTab="mock-tests" />} />
         <Route path="results"   element={<HODDashboard activeTab="student-results" />} />
+        <Route path="reports"   element={<HODDashboard activeTab="reports" />} />
+        <Route path="settings"  element={<HODDashboard activeTab="department-settings" />} />
         <Route path="profile"   element={<HODDashboard activeTab="profile" />} />
       </Route>
 
-      {/* ── Admin Dashboard ──────────────────────────── */}
+      {/* Admin */}
       <Route path="/admin" element={
         <AdminRoute>
           <DashboardLayout />
@@ -163,9 +145,7 @@ const AppRoutes = () => (
         <Route path="dashboard" element={<AdminDashboard />} />
       </Route>
 
-      {/* ── Catch-all ────────────────────────────────── */}
       <Route path="*" element={<Navigate to="/" replace />} />
-
     </Routes>
   </Suspense>
 );

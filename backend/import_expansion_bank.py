@@ -1,17 +1,8 @@
 """
-Idempotent seed script for Verbal Ability, Data Interpretation, and Practice-Only Puzzle Solving.
-
-Writes:
-  - `questionGroups/{groupId}`: Shared reading passages, DI datasets (tables/charts), and practice puzzles.
-  - `questions/{qId}`: Public student-safe question items referencing `groupId` cleanly (NO `correctAnswer`).
-  - `questionAnswerKeys/{qId}`: Protected authoritative answer keys and explanations.
+Verbal Ability, Data Interpretation, and Practice-Only Puzzle Solving question banks for SQLite seeding.
 """
 
 from __future__ import annotations
-
-import sys
-from firebase_admin import firestore as fb_firestore
-from firebase_admin_service import get_firestore_client
 
 QUESTION_GROUPS = [
     # ─── VERBAL ABILITY: SHARED PASSAGES ──────────────────────────────────────
@@ -1103,75 +1094,3 @@ for q in QUESTIONS:
         q["options"] = ["30 : 53", "9 : 16", "15 : 26", "4 : 7"]
         q["correctAnswer"] = "30 : 53"
         q["explanation"] = "2022 total = 120+100+80+150 = 450; 2025 total = 210+200+160+225 = 795. Dividing both by 15 gives 30 : 53."
-
-
-def seed_expansion_bank() -> None:
-    db = get_firestore_client()
-    batch = db.batch()
-    ops = 0
-
-    for g in QUESTION_GROUPS:
-        g_doc = {**g, "createdBy": "system_expansion_seeder", "updatedAt": fb_firestore.SERVER_TIMESTAMP}
-        batch.set(db.collection("questionGroups").document(g["id"]), g_doc)
-        ops += 1
-
-    for q in QUESTIONS:
-        public_doc = {
-            "id": q["id"],
-            "category": q["category"],
-            "topic": q["topic"],
-            "subtopic": q["subtopic"],
-            "questionType": q["questionType"],
-            "difficulty": q["difficulty"],
-            "question": q["question"],
-            "options": q["options"],
-            "marks": int(q["marks"]),
-            "negativeMarks": float(q["negativeMarks"]),
-            "timeLimit": int(q["timeLimit"]),
-            "tags": [q["category"], q["topic"], q["subtopic"]],
-            "status": "Active",
-            "createdBy": "system_expansion_seeder",
-            "createdAt": fb_firestore.SERVER_TIMESTAMP,
-        }
-        for ref_key in ("groupId", "passageId", "datasetId", "puzzleId", "blankLabel", "numericalTolerance"):
-            if ref_key in q:
-                public_doc[ref_key] = q[ref_key]
-
-        key_doc = {
-            "questionId": q["id"],
-            "correctAnswer": q["correctAnswer"],
-            "explanation": q["explanation"],
-            "marks": int(q["marks"]),
-            "negativeMarks": float(q["negativeMarks"]),
-            "category": q["category"],
-            "topic": q["topic"],
-            "subtopic": q["subtopic"],
-            "questionType": q["questionType"],
-            "difficulty": q["difficulty"],
-            "department": "",
-            "updatedAt": fb_firestore.SERVER_TIMESTAMP,
-        }
-        if "numericalTolerance" in q:
-            key_doc["numericalTolerance"] = float(q["numericalTolerance"])
-
-        batch.set(db.collection("questions").document(q["id"]), public_doc)
-        batch.set(db.collection("questionAnswerKeys").document(q["id"]), key_doc)
-        ops += 2
-
-        if ops >= 400:
-            batch.commit()
-            batch = db.batch()
-            ops = 0
-
-    if ops > 0:
-        batch.commit()
-
-    print(
-        f"Uploaded {len(QUESTION_GROUPS)} questionGroups and {len(QUESTIONS)} verified questions "
-        f"(Verbal Ability, Data Interpretation, Practice-Only Puzzle Solving)."
-    )
-
-
-if __name__ == "__main__":
-    seed_expansion_bank()
-    sys.exit(0)

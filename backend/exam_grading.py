@@ -63,7 +63,7 @@ def validate_formal_exam_eligibility(
 
 
 def parse_timestamp_ms(value: Any) -> Optional[int]:
-    """Convert ISO strings, numeric epochs, or Firestore timestamps to epoch milliseconds."""
+    """Convert ISO strings or numeric epochs to epoch milliseconds."""
     if value is None or value == "":
         return None
     if isinstance(value, (int, float)):

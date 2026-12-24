@@ -1,29 +1,37 @@
 """
-AptiNexus Aptitude Examination & Practice API.
+AptiNexus Aptitude Examination & Practice API (SQLite + FastAPI JWT).
 
-Provides Firebase-authenticated endpoints for:
+Lightweight single-service or split-service backend:
+- Zero external cloud SDKs or quota dependencies
+- Email/password registration, JWT authentication, profile & streak tracking
 - Proctored examination session start, timing, submission, grading, and review
-- Practice Arena answer verification and analytics
-- Faculty blueprint validation & question creation
-- Campus & department leaderboard aggregation
+- Practice Arena, Faculty question/test management, HOD & Admin analytics
+- Optional single-server static hosting of built `frontend/dist` when present
 """
+
+from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
+from auth_routes import router as auth_router
+from database import BASE_DIR, init_db
 from exam_routes import router as exam_router
-from firebase_admin_service import init_firebase_admin
+from seed_sqlite import seed_all_banks
 
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("aptinexus_api")
 
-app = FastAPI(title="AptiNexus Aptitude API")
+app = FastAPI(title="AptiNexus Aptitude API (SQLite + JWT)")
 
 _cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 _cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
@@ -36,14 +44,36 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize Firebase Admin SDK singleton (non-fatal if service account not yet configured)
-init_firebase_admin()
+# Initialize SQLite schema & auto-seed question banks if database is empty
+init_db()
+if os.getenv("APTITUDE_SKIP_AUTO_SEED", "").lower() not in ("1", "true", "yes"):
+    seed_summary = seed_all_banks(force=False)
+    logger.info("SQLite startup status: %s", seed_summary)
 
-# Mount Examination, Practice Arena, Faculty, and Leaderboard routes
+# Mount Auth + Examination, Practice Arena, Faculty, HOD, Admin, and Leaderboard routes
+app.include_router(auth_router)
 app.include_router(exam_router)
 
 
 @app.get("/api/health")
 def health_check():
     """Lightweight health probe for local and deployed environments."""
-    return {"status": "ok", "service": "aptinexus-aptitude-api"}
+    return {"status": "ok", "service": "aptinexus-aptitude-sqlite-api"}
+
+
+# Serve built Vite SPA directly when frontend/dist exists (single-server deployment)
+_DIST_DIR = Path(os.getenv("FRONTEND_DIST_DIR", str(BASE_DIR.parent / "frontend" / "dist"))).resolve()
+_INDEX_HTML = _DIST_DIR / "index.html"
+if _INDEX_HTML.exists():
+    _ASSETS_DIR = _DIST_DIR / "assets"
+    if _ASSETS_DIR.exists():
+        app.mount("/assets", StaticFiles(directory=str(_ASSETS_DIR)), name="frontend_assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Endpoint not found.")
+        candidate = (_DIST_DIR / full_path).resolve()
+        if full_path and candidate.is_file() and candidate.is_relative_to(_DIST_DIR):
+            return FileResponse(str(candidate))
+        return FileResponse(str(_INDEX_HTML))

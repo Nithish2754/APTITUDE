@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import { getDepartmentFromHODEmail } from '../../utils/roleUtils';
 import { EXAM_ELIGIBLE_CATEGORIES } from '../../utils/categories';
 import { DataStateBanner, getErrorStateType } from '../../components/DataStateBanner';
+import UserAvatar from '../../components/UserAvatar';
 import { 
   FiGrid, FiUsers, FiBook, FiAward, FiFileText, FiTrendingUp, 
   FiSettings, FiUser, FiPlus, FiActivity, FiBriefcase, FiAlertCircle,
@@ -24,13 +25,14 @@ ChartJS.register(
   CategoryScale, LinearScale, BarElement, PointElement, LineElement, 
   RadialLinearScale, ArcElement, Title, Tooltip, Legend, Filler
 );
+ChartJS.defaults.animation = false;
 
 const HODDashboard = ({ activeTab = 'dashboard' }) => {
   const { user, updateProfile } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // HOD Specific Details — prefer profile.department from Firestore, fallback to HOD email mapping
+  // HOD Specific Details — prefer profile.department from database, fallback to HOD email mapping
   const departmentName = user?.department?.trim() || getDepartmentFromHODEmail(user?.email || '');
 
   // Core Data States
@@ -125,7 +127,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
       console.error('Error fetching HOD dashboard data:', err);
       setDataError({
         status: getErrorStateType(err),
-        message: err.message || 'Unable to connect to Firestore to load department records.'
+        message: err.message || 'Unable to connect to the server to load department records.'
       });
     } finally {
       setLoading(false);
@@ -378,7 +380,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
     }
   };
 
-  // Settings Save (persisted in Firestore departmentSettings)
+  // Settings Save (persisted in departmentSettings)
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     setSettingsSuccess('');
@@ -387,7 +389,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
         baselinePass,
         restrictVerification
       });
-      setSettingsSuccess('Department configuration saved to Firestore.');
+      setSettingsSuccess('Department configuration saved to database.');
       setTimeout(() => setSettingsSuccess(''), 3000);
     } catch (err) {
       console.error(err);
@@ -460,7 +462,8 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
           completedDeptAttempts.filter(a => a.accuracy < 60).length
         ],
         backgroundColor: '#3B4FE8',
-        borderRadius: 6
+        borderRadius: 6,
+        maxBarThickness: 48
       }
     ]
   };
@@ -523,7 +526,9 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
         backgroundColor: 'rgba(123, 63, 242, 0.15)',
         borderColor: '#7B3FF2',
         borderWidth: 2,
-        pointBackgroundColor: '#7B3FF2'
+        pointBackgroundColor: '#7B3FF2',
+        pointRadius: 4,
+        pointHoverRadius: 6
       }
     ]
   };
@@ -557,7 +562,9 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
         backgroundColor: 'rgba(0, 196, 204, 0.1)',
         fill: true,
         tension: 0.4,
-        borderWidth: 2.5
+        borderWidth: 2.5,
+        pointRadius: 5,
+        pointHoverRadius: 7
       }
     ]
   };
@@ -582,47 +589,21 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
   return (
     <div className="space-y-6 pb-10">
       
-      {/* Compact Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-200/80 pb-4 mb-4 gap-3 text-left">
+      {/* Executive Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-5 mb-6 gap-3 text-left">
         <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-800 tracking-tight leading-tight">
+          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900">
             Welcome, {displayName}
           </h1>
-          <p className="text-xs font-semibold text-slate-500">
-            Head of Department – {displayDept}
+          <p className="text-sm text-slate-500 mt-0.5">
+            Head of Department, {displayDept}
           </p>
         </div>
-        <div className="flex items-center space-x-2 bg-slate-100/80 px-3 py-1.5 rounded-xl border border-slate-200">
-          <FiCalendar className="w-3.5 h-3.5 text-slate-550" />
-          <span className="text-[10px] font-bold text-slate-600 font-mono">
+        <div className="cut flex items-center space-x-2 bg-slate-50 px-3.5 py-2">
+          <FiCalendar aria-hidden="true" className="w-4 h-4 text-slate-500" />
+          <span className="text-xs font-medium text-slate-700 font-mono">
             {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
           </span>
-        </div>
-      </div>
-
-      {/* Tabs Navigation (Responsive wrap, no horizontal scrollbars) */}
-      <div className="border-b border-slate-200 pb-2 mb-6">
-        <div className="flex flex-wrap items-start justify-center gap-x-6 gap-y-4">
-          {menuItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id || 
-                             (item.id === 'student-management' && activeTab === 'student-performance') ||
-                             (item.id === 'department-analytics' && activeTab === 'analytics');
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleTabChange(item.id)}
-                className={`flex flex-col items-center justify-start text-center pb-2.5 border-b-2 font-semibold text-[10px] sm:text-xs tracking-wider uppercase transition-all cursor-pointer w-24 shrink-0 gap-1.5 hover:text-slate-800 ${
-                  isActive
-                    ? 'border-primary text-primary font-bold'
-                    : 'border-transparent text-slate-500 hover:border-slate-300'
-                }`}
-              >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span className="leading-tight break-words text-center px-1">{item.name}</span>
-              </button>
-            );
-          })}
         </div>
       </div>
 
@@ -704,12 +685,16 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium">
                       <h4 className="text-xs font-bold text-slate-450 uppercase mb-4 text-center">Student Performance Ranges</h4>
-                      <div className="h-52 flex items-center justify-center">
+                      <div className="relative w-full h-52">
                         <Bar 
                           data={studentPerformanceChartData} 
                           options={{
                             responsive: true,
                             maintainAspectRatio: false,
+                            scales: {
+                              x: { offset: true },
+                              y: { beginAtZero: true, ticks: { precision: 0 } }
+                            },
                             plugins: { legend: { display: false } }
                           }} 
                         />
@@ -717,7 +702,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
                     </div>
                     <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium">
                       <h4 className="text-xs font-bold text-slate-450 uppercase mb-4 text-center">Test Participation Stats</h4>
-                      <div className="h-52 flex items-center justify-center">
+                      <div className="relative w-full h-52">
                         <Doughnut 
                           data={participationChartData} 
                           options={{
@@ -734,7 +719,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium">
                       <h4 className="text-xs font-bold text-slate-450 uppercase mb-4 text-center">Topic-wise Subject Accuracy</h4>
-                      <div className="h-52 flex items-center justify-center">
+                      <div className={hasCategoryAccuracy ? 'relative w-full h-52' : 'h-52 flex items-center justify-center'}>
                         {hasCategoryAccuracy ? (
                           <Radar 
                             data={topicAccuracyChartData} 
@@ -752,13 +737,17 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
                     </div>
                     <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium">
                       <h4 className="text-xs font-bold text-slate-450 uppercase mb-4 text-center">Monthly Submissions Timeline</h4>
-                      <div className="h-52 flex items-center justify-center">
+                      <div className={monthlyLabels.length > 0 ? 'relative w-full h-52' : 'h-52 flex items-center justify-center'}>
                         {monthlyLabels.length > 0 ? (
                           <Line 
                             data={monthlyActivityChartData} 
                             options={{
                               responsive: true,
                               maintainAspectRatio: false,
+                              scales: {
+                                x: { offset: true },
+                                y: { beginAtZero: true, ticks: { precision: 0 } }
+                              },
                               plugins: { legend: { display: false } }
                             }} 
                           />
@@ -947,7 +936,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
                           <tr key={student.uid} className="hover:bg-slate-55/20 transition-colors">
                             <td className="px-6 py-4">
                               <div className="flex items-center space-x-3.5">
-                                <img src={student.avatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(student.name || student.uid)}`} alt="avatar" className="w-9 h-9 rounded-xl object-cover bg-slate-100 border" />
+                                <UserAvatar name={student.name} src={student.avatar} size="md" />
                                 <div>
                                   <p className="font-bold text-slate-800 leading-none mb-1">{student.name}</p>
                                   <p className="text-[9px] text-slate-400 font-mono">Roll: {student.rollNo || 'Not set'}</p>
@@ -1040,7 +1029,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
               {/* Chart Block */}
               <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium text-left">
                 <h4 className="text-xs font-bold text-slate-850 uppercase tracking-wider mb-4">Staff Directory Status Breakdown</h4>
-                <div className="h-44">
+                <div className="relative w-full h-44">
                   <Doughnut 
                     data={{
                       labels: ['Active Faculty', 'Suspended Faculty'],
@@ -1079,7 +1068,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
                           <tr key={fac.uid} className="hover:bg-slate-55/20 transition-colors">
                             <td className="px-6 py-4">
                               <div className="flex items-center space-x-3.5">
-                                <img src={fac.avatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${fac.name}`} alt="avatar" className="w-9 h-9 rounded-xl object-cover bg-slate-100 border" />
+                                <UserAvatar name={fac.name} src={fac.avatar} size="md" />
                                 <div>
                                   <p className="font-bold text-slate-800 leading-none mb-1">{fac.name}</p>
                                   <p className="text-[9px] text-slate-400 font-mono">Staff ID: {fac.uid.slice(0, 8)}</p>
@@ -1491,11 +1480,18 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-left">
                 <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium">
                   <h4 className="text-xs font-bold text-slate-800 mb-4 uppercase tracking-wider">Historical Diagnostics Timeline</h4>
-                  <div className="h-64 flex items-center justify-center">
+                  <div className={monthlyLabels.length > 0 ? 'relative w-full h-64' : 'h-64 flex items-center justify-center'}>
                     {monthlyLabels.length > 0 ? (
                       <Line 
                         data={monthlyActivityChartData}
-                        options={{ responsive: true, maintainAspectRatio: false }}
+                        options={{
+                          responsive: true,
+                          maintainAspectRatio: false,
+                          scales: {
+                            x: { offset: true },
+                            y: { beginAtZero: true, ticks: { precision: 0 } }
+                          }
+                        }}
                       />
                     ) : (
                       <p className="text-xs text-slate-400">No historical attempts recorded yet.</p>
@@ -1504,7 +1500,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
                 </div>
                 <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium">
                   <h4 className="text-xs font-bold text-slate-850 mb-4 uppercase tracking-wider">Aptitude Domain Strengths</h4>
-                  <div className="h-64 flex items-center justify-center">
+                  <div className={hasCategoryAccuracy ? 'relative w-full h-64' : 'h-64 flex items-center justify-center'}>
                     {hasCategoryAccuracy ? (
                       <Radar 
                         data={topicAccuracyChartData}
@@ -1866,11 +1862,18 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
               {/* Department Activity Summary */}
               <div className="glass p-5 rounded-2xl border border-slate-200/50 shadow-premium text-left">
                 <h4 className="text-xs font-bold text-slate-855 uppercase tracking-wider mb-4">Department Submissions by Month</h4>
-                <div className="h-44 flex items-center justify-center">
+                <div className={monthlyLabels.length > 0 ? 'relative w-full h-44' : 'h-44 flex items-center justify-center'}>
                   {monthlyLabels.length > 0 ? (
                     <Line 
                       data={monthlyActivityChartData}
-                      options={{ responsive: true, maintainAspectRatio: false }}
+                      options={{
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                          x: { offset: true },
+                          y: { beginAtZero: true, ticks: { precision: 0 } }
+                        }
+                      }}
                     />
                   ) : (
                     <p className="text-xs text-slate-400">No department submission activity recorded yet.</p>
@@ -1889,11 +1892,7 @@ const HODDashboard = ({ activeTab = 'dashboard' }) => {
                   )}
 
                   <div className="flex items-center space-x-4">
-                    <img 
-                      src={profileAvatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${user?.email}`} 
-                      alt="avatar" 
-                      className="w-16 h-16 rounded-2xl object-cover bg-slate-100 border border-slate-200" 
-                    />
+                    <UserAvatar name={user?.name} src={profileAvatar} size="lg" />
                     <div>
                       <p className="text-xs font-bold text-slate-800 uppercase mb-1">Custom Avatar Seed</p>
                       <input 

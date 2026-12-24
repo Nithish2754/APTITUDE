@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import Navbar from '../../components/Navbar';
 import Footer from '../../components/Footer';
 import { FiArrowLeft, FiCheck, FiX, FiInfo, FiClock, FiBookmark } from 'react-icons/fi';
@@ -36,7 +36,7 @@ const QuestionReview = () => {
         setQuestionGroups(reviewData.questionGroups || {});
       } catch (err) {
         console.error('Failed to load review questions:', err);
-        setError(err.message || 'Unable to load review data from Firestore.');
+        setError(err.message || 'Unable to load review data from the server.');
       } finally {
         setLoading(false);
       }
@@ -59,9 +59,9 @@ const QuestionReview = () => {
 
   if (error || !attempt) {
     return (
-      <div className="min-h-screen flex flex-col justify-between bg-background text-slate-800">
+      <div className="min-h-screen flex flex-col justify-between bg-white text-slate-900">
         <Navbar />
-        <main className="flex-1 max-w-lg w-full mx-auto px-4 pt-36 pb-20 text-center space-y-4">
+        <main className="flex-1 max-w-lg w-full mx-auto px-4 py-20 text-center space-y-4">
           <h2 className="text-lg font-extrabold text-slate-800">Review Unavailable</h2>
           <p className="text-xs text-slate-500">{error || 'No examination attempt found.'}</p>
           <Link to="/student/dashboard" className="inline-block px-5 py-2.5 rounded-xl bg-primary text-white text-xs font-bold">
@@ -83,10 +83,10 @@ const QuestionReview = () => {
   });
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-background text-slate-800 transition-colors duration-300">
+    <div className="min-h-screen flex flex-col justify-between bg-white text-slate-900">
       <Navbar />
 
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 pt-32 pb-20 space-y-6">
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-10 space-y-6">
         
         {/* Back Link */}
         <div className="flex justify-between items-center">

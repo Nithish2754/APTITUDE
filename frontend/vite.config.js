@@ -10,7 +10,6 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
-          if (id.includes('firebase')) return 'vendor-firebase';
           if (id.includes('chart.js') || id.includes('react-chartjs-2')) return 'vendor-charts';
           if (id.includes('framer-motion')) return 'vendor-motion';
           if (id.includes('react-icons')) return 'vendor-icons';

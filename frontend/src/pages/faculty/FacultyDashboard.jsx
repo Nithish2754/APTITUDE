@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import {
   FiPlus, FiBook, FiUsers, FiActivity,
   FiTrash2, FiCheck, FiFolderPlus, FiCheckCircle,
@@ -9,11 +9,82 @@ import {
 } from 'react-icons/fi';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DataStateBanner, getErrorStateType } from '../../components/DataStateBanner';
+import UserAvatar from '../../components/UserAvatar';
 import {
   EXAM_ELIGIBLE_CATEGORIES,
   FORMAL_EXAM_CATEGORY_NAMES,
   computeTestLifecycleStatus
 } from '../../utils/categories';
+
+const ModalQuestionList = React.memo(({
+  visibleQuestions,
+  selectedSet,
+  negativeMarkingEnabled,
+  onToggleQ,
+  onBundleGroup,
+  hasMore,
+  remainingCount,
+  onLoadMore,
+  totalFilteredCount
+}) => (
+  <div className="border border-slate-200 rounded-2xl p-3 h-72 overflow-y-auto space-y-2 bg-slate-50/50">
+    {visibleQuestions.map(q => {
+      const isChecked = selectedSet.has(q.id);
+      return (
+        <div
+          key={q.id}
+          onClick={() => onToggleQ(q.id)}
+          className={`p-3 rounded-xl border text-xs font-semibold flex items-start space-x-3 cursor-pointer ${isChecked ? 'bg-primary/5 border-primary' : 'bg-white border-slate-200 hover:border-slate-300'}`}
+        >
+          <div className={`w-4 h-4 rounded border mt-0.5 flex items-center justify-center shrink-0 ${isChecked ? 'bg-primary border-primary text-white' : 'border-slate-300'}`}>
+            {isChecked && <FiCheck className="w-3 h-3" />}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className={`line-clamp-2 font-bold mb-1 leading-relaxed ${isChecked ? 'text-primary' : 'text-slate-800'}`}>
+              {q.question}
+            </p>
+            <div className="flex flex-wrap gap-2 text-[9px] text-slate-400 uppercase items-center">
+              <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold">{q.category}</span>
+              <span>{q.topic}{q.subtopic && q.subtopic !== q.topic ? ` • ${q.subtopic}` : ''}</span>
+              <span>•</span>
+              <span className={q.difficulty === 'Easy' ? 'text-green-500' : q.difficulty === 'Hard' ? 'text-red-500' : 'text-amber-500'}>
+                {q.difficulty}
+              </span>
+              <span>•</span>
+              <span>+{q.marks || 4} / -{negativeMarkingEnabled ? (q.negativeMarks || 0) : 0} pts</span>
+              {(q.groupId || q.passageId || q.datasetId) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onBundleGroup(q.groupId || q.passageId || q.datasetId);
+                  }}
+                  className="px-2 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-700 font-extrabold hover:bg-cyan-100"
+                >
+                  + Bundle Linked Set
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    })}
+    {hasMore && (
+      <button
+        type="button"
+        onClick={onLoadMore}
+        className="w-full py-2.5 rounded-xl border border-slate-200 bg-white text-primary text-xs font-bold hover:bg-primary/5 transition-colors"
+      >
+        Load More Questions ({remainingCount} remaining)
+      </button>
+    )}
+    {totalFilteredCount === 0 && (
+      <p className="text-center py-16 text-xs text-slate-400">
+        No questions match your filters.
+      </p>
+    )}
+  </div>
+));
 
 const FacultyDashboard = ({ section = 'overview' }) => {
   const { user } = useAuth();
@@ -30,6 +101,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
 
   const [tests, setTests] = useState([]);
   const [questions, setQuestions] = useState([]);
+  const [questionsLoaded, setQuestionsLoaded] = useState(false);
   const [attempts, setAttempts] = useState([]);
   const [allStudents, setAllStudents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -104,9 +176,8 @@ const FacultyDashboard = ({ section = 'overview' }) => {
     setLoading(true);
     setDataError(null);
     try {
-      const [testsList, qsList, attemptsList, usersList] = await Promise.all([
+      const [testsList, attemptsList, usersList] = await Promise.all([
         firebaseService.getTests(),
-        firebaseService.getQuestionsForStaff(),
         firebaseService.getAllAttempts(),
         firebaseService.getUsers()
       ]);
@@ -118,7 +189,6 @@ const FacultyDashboard = ({ section = 'overview' }) => {
         return t.department.toLowerCase().trim() === facultyDept.toLowerCase();
       });
       setTests(authorizedTests);
-      setQuestions(qsList.filter(q => (q.status || 'Active') === 'Active'));
 
       const registeredStudents = usersList.filter(u => u.role === 'student');
       setAllStudents(registeredStudents);
@@ -139,7 +209,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
       console.error('Failed to load faculty dashboard data:', err);
       setDataError({
         status: getErrorStateType(err),
-        message: err.message || 'Unable to load faculty records from Firestore.'
+        message: err.message || 'Unable to load faculty records from the database.'
       });
     } finally {
       setLoading(false);
@@ -150,11 +220,31 @@ const FacultyDashboard = ({ section = 'overview' }) => {
     if (user) fetchFacultyData();
   }, [user?.uid]);
 
-  const handleToggleQ = (qId) => {
+  // Lazy-load staff question bank only when the Create Test modal is opened
+  useEffect(() => {
+    if (!showCreateModal || questionsLoaded) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const qsList = await firebaseService.getQuestionsForStaff();
+        if (!cancelled) {
+          setQuestions(qsList.filter(q => (q.status || 'Active') === 'Active'));
+          setQuestionsLoaded(true);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setModalError(err.message || 'Failed to load question bank.');
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [showCreateModal, questionsLoaded]);
+
+  const handleToggleQ = useCallback((qId) => {
     setSelectedQs(prev =>
       prev.includes(qId) ? prev.filter(id => id !== qId) : [...prev, qId]
     );
-  };
+  }, []);
 
   const handleToggleStudent = (uid) => {
     setSelectedStudents(prev =>
@@ -190,15 +280,19 @@ const FacultyDashboard = ({ section = 'overview' }) => {
     });
   }, [allStudents, targetDepartment, studentSearch]);
 
-  const selectedQuestionObjects = useMemo(() => {
-    const uniqueSet = new Set(selectedQs);
-    return questions.filter(q => uniqueSet.has(q.id));
-  }, [questions, selectedQs]);
+  const selectedQsSet = useMemo(() => new Set(selectedQs), [selectedQs]);
 
-  const computedTotalMarks = useMemo(
-    () => selectedQuestionObjects.reduce((acc, q) => acc + (Number(q.marks) || 4), 0),
-    [selectedQuestionObjects]
-  );
+  const selectedQuestionObjects = useMemo(() => {
+    return questions.filter(q => selectedQsSet.has(q.id));
+  }, [questions, selectedQsSet]);
+
+  const computedTotalMarks = useMemo(() => {
+    if (threeSetMode && generatedSets?.A?.length > 0) {
+      const qMarks = new Map(questions.map(q => [q.id, Number(q.marks) || 4]));
+      return generatedSets.A.reduce((acc, qid) => acc + (qMarks.get(qid) || 4), 0);
+    }
+    return selectedQuestionObjects.reduce((acc, q) => acc + (Number(q.marks) || 4), 0);
+  }, [threeSetMode, generatedSets, questions, selectedQuestionObjects]);
 
   const shuffleIds = (arr) => {
     const copy = [...arr];
@@ -277,7 +371,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
       return setModalError('Please enter a test title and description.');
     }
     if (selectedQuestionObjects.length === 0) {
-      return setModalError('Please select at least one valid question from the Firestore question bank.');
+      return setModalError('Please select at least one valid question from the question bank.');
     }
     if (threeSetMode && selectedQuestionObjects.length < 15) {
       return setModalError('3-Set Exam Mode requires at least 15 selected questions (45 recommended so Set A, B, and C have zero overlap).');
@@ -344,7 +438,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
       await firebaseService.addTest(newTest, selectedQuestionObjects);
       setModalSuccess(
         effectivePublishStatus === 'Draft'
-          ? 'Examination saved as Draft in Firestore.'
+          ? 'Examination saved as Draft.'
           : `Examination (${effectivePublishStatus}) published and assigned to ${
               assignedList.includes('all') ? 'all students' : `${assignedList.length} student(s)`
             }!`
@@ -497,7 +591,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
     setQVisibleCount(50);
   };
 
-  const handleBundleGroupSiblings = (groupId) => {
+  const handleBundleGroupSiblings = useCallback((groupId) => {
     if (!groupId) return;
     const siblingIds = questions
       .filter(q => (q.groupId || q.passageId || q.datasetId) === groupId)
@@ -505,7 +599,21 @@ const FacultyDashboard = ({ section = 'overview' }) => {
     if (siblingIds.length > 0) {
       setSelectedQs(prev => Array.from(new Set([...prev, ...siblingIds])));
     }
-  };
+  }, [questions]);
+
+  const uniqueTopicsForRules = useMemo(
+    () => Array.from(new Set(questions.map(q => q.topic).filter(Boolean))).sort(),
+    [questions]
+  );
+
+  const visibleModalQuestions = useMemo(
+    () => modalQuestions.slice(0, qVisibleCount),
+    [modalQuestions, qVisibleCount]
+  );
+
+  const handleLoadMoreModalQs = useCallback(() => {
+    setQVisibleCount(v => v + 50);
+  }, []);
 
   const handleGenerateBlueprint = () => {
     setModalError('');
@@ -568,7 +676,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
       );
     }
     if (chosen.length === 0) {
-      return setModalError('No matching questions found in the Firestore bank for the configured distribution.');
+      return setModalError('No matching questions found in the question bank for the configured distribution.');
     }
     setSelectedQs(chosen);
   };
@@ -650,13 +758,13 @@ const FacultyDashboard = ({ section = 'overview' }) => {
       {/* Title Header bar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
         <div className="text-left">
-          <h1 className="text-2xl font-extrabold font-manrope text-slate-800 leading-none mb-2">
-            {activeTab === 'tests' ? `Tests & Assignments (${tests.length})` : 'Faculty Dashboard'}
+          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900">
+            {activeTab === 'tests' ? `Tests and assignments (${tests.length})` : 'Faculty workspace'}
           </h1>
-          <p className="text-sm text-slate-500 leading-relaxed">
+          <p className="text-sm text-slate-500 mt-1">
             {activeTab === 'tests'
-              ? 'Create timed examinations from Firestore question banks, assign eligible students, and manage test publication.'
-              : 'Overview of your institutional examinations, student participation, and recent submission performance.'}
+              ? 'Create timed examinations from question banks, assign eligible students, and manage publication.'
+              : 'Overview of departmental examinations, student participation, and recent submissions.'}
           </p>
         </div>
 
@@ -665,17 +773,18 @@ const FacultyDashboard = ({ section = 'overview' }) => {
             <button
               type="button"
               onClick={() => navigate('/faculty/tests')}
-              className="px-4 py-3 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-xl transition-all"
+              className="key text-xs"
             >
-              Manage Tests ({tests.length})
+              Manage tests ({tests.length})
             </button>
           )}
           <button
+            type="button"
             onClick={() => { setModalError(''); setModalSuccess(''); setShowCreateModal(true); }}
-            className="px-5 py-3 bg-primary hover:bg-primary-dark text-white font-semibold text-xs rounded-xl shadow-premium hover:shadow-glow flex items-center space-x-1.5 transition-all"
+            className="key key--primary text-xs"
           >
-            <FiPlus className="w-4 h-4" />
-            <span>Create New Examination</span>
+            <FiPlus aria-hidden="true" className="w-4 h-4" />
+            <span>Create new examination</span>
           </button>
         </div>
       </div>
@@ -1097,7 +1206,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
                 <div className="space-y-3">
                   <div className="flex flex-wrap justify-between items-center gap-2">
                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      Select Questions ({selectedQuestionObjects.length} selected • Total Marks: {computedTotalMarks})
+                      Select Questions ({selectedQuestionObjects.length} selected{threeSetMode && generatedSets?.A?.length ? ' pool' : ''} • {threeSetMode && generatedSets?.A?.length ? 'Marks per Set' : 'Total Marks'}: {computedTotalMarks})
                     </label>
                     <div className="flex flex-wrap items-center gap-3">
                       <button
@@ -1274,7 +1383,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
                           className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                         >
                           <option value="">Add specific topic target (optional)...</option>
-                          {Array.from(new Set(questions.map(q => q.topic).filter(Boolean))).sort().map(t => (
+                          {uniqueTopicsForRules.map(t => (
                             <option key={t} value={t}>{t}</option>
                           ))}
                         </select>
@@ -1455,63 +1564,17 @@ const FacultyDashboard = ({ section = 'overview' }) => {
                     </div>
                   </div>
 
-                  <div className="border border-slate-200 rounded-2xl p-3 h-72 overflow-y-auto space-y-2 bg-slate-50/50">
-                    {modalQuestions.slice(0, qVisibleCount).map(q => {
-                      const isChecked = selectedQs.includes(q.id);
-                      return (
-                        <div
-                          key={q.id}
-                          onClick={() => handleToggleQ(q.id)}
-                          className={`p-3 rounded-xl border text-xs font-semibold flex items-start space-x-3 cursor-pointer transition-all ${isChecked ? 'bg-primary/5 border-primary' : 'bg-white border-slate-200 hover:border-slate-300'}`}
-                        >
-                          <div className={`w-4 h-4 rounded border mt-0.5 flex items-center justify-center shrink-0 ${isChecked ? 'bg-primary border-primary text-white' : 'border-slate-300'}`}>
-                            {isChecked && <FiCheck className="w-3 h-3" />}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className={`line-clamp-2 font-bold mb-1 leading-relaxed ${isChecked ? 'text-primary' : 'text-slate-800'}`}>
-                              {q.question}
-                            </p>
-                            <div className="flex flex-wrap gap-2 text-[9px] text-slate-400 uppercase items-center">
-                              <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold">{q.category}</span>
-                              <span>{q.topic}{q.subtopic && q.subtopic !== q.topic ? ` • ${q.subtopic}` : ''}</span>
-                              <span>•</span>
-                              <span className={q.difficulty === 'Easy' ? 'text-green-500' : q.difficulty === 'Hard' ? 'text-red-500' : 'text-amber-500'}>
-                                {q.difficulty}
-                              </span>
-                              <span>•</span>
-                              <span>+{q.marks || 4} / -{negativeMarkingEnabled ? (q.negativeMarks || 0) : 0} pts</span>
-                              {(q.groupId || q.passageId || q.datasetId) && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleBundleGroupSiblings(q.groupId || q.passageId || q.datasetId);
-                                  }}
-                                  className="px-2 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-700 font-extrabold hover:bg-cyan-100"
-                                >
-                                  + Bundle Linked Set
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {modalQuestions.length > qVisibleCount && (
-                      <button
-                        type="button"
-                        onClick={() => setQVisibleCount(v => v + 50)}
-                        className="w-full py-2.5 rounded-xl border border-slate-200 bg-white text-primary text-xs font-bold hover:bg-primary/5 transition-colors"
-                      >
-                        Load More Questions ({modalQuestions.length - qVisibleCount} remaining)
-                      </button>
-                    )}
-                    {modalQuestions.length === 0 && (
-                      <p className="text-center py-16 text-xs text-slate-400">
-                        No questions match your filters.
-                      </p>
-                    )}
-                  </div>
+                  <ModalQuestionList
+                    visibleQuestions={visibleModalQuestions}
+                    selectedSet={selectedQsSet}
+                    negativeMarkingEnabled={negativeMarkingEnabled}
+                    onToggleQ={handleToggleQ}
+                    onBundleGroup={handleBundleGroupSiblings}
+                    hasMore={modalQuestions.length > qVisibleCount}
+                    remainingCount={modalQuestions.length - qVisibleCount}
+                    onLoadMore={handleLoadMoreModalQs}
+                    totalFilteredCount={modalQuestions.length}
+                  />
                 </div>
 
                 {/* DEPARTMENT & STUDENT ASSIGNMENT */}
@@ -1613,11 +1676,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
                             <div className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${checked ? 'bg-primary border-primary text-white' : 'border-slate-300'}`}>
                               {checked && <FiCheck className="w-2.5 h-2.5" />}
                             </div>
-                            <img
-                              src={s.avatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(s.name || s.uid)}`}
-                              alt={s.name}
-                              className="w-6 h-6 rounded-lg object-cover bg-slate-100"
-                            />
+                            <UserAvatar name={s.name} src={s.avatar} size="sm" />
                             <div className="min-w-0 flex-1">
                               <p className="truncate">{s.name}</p>
                               <p className="text-[10px] text-slate-400 truncate">{s.email}</p>

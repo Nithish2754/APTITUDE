@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import { DataStateBanner, getErrorStateType } from '../../components/DataStateBanner';
 import FacultyGroupBuilderModal from '../../components/FacultyGroupBuilderModal';
 import QuestionContextPanel from '../../components/QuestionContextPanel';
@@ -87,7 +87,7 @@ const QuestionBankManager = () => {
       console.error(err);
       setDataError({
         status: getErrorStateType(err),
-        message: err.message || 'Unable to load questions from Firestore.'
+        message: err.message || 'Unable to load questions from the database.'
       });
     } finally {
       setLoading(false);

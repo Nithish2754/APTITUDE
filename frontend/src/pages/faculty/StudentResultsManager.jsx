@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import {
   FiAward, FiActivity, FiUsers, FiClock, FiDownloadCloud,
   FiSearch, FiBarChart2, FiCalendar, FiEye, FiX, FiCheck, FiAlertTriangle
@@ -11,9 +11,11 @@ import {
   Title, Tooltip, Legend, ArcElement
 } from 'chart.js';
 import { DataStateBanner, getErrorStateType } from '../../components/DataStateBanner';
+import UserAvatar from '../../components/UserAvatar';
 import { ASSESSMENT_RULES, EXAM_ELIGIBLE_CATEGORIES } from '../../utils/categories';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend, ArcElement);
+ChartJS.defaults.animation = false;
 
 const PAGE_SIZE = 10;
 
@@ -110,7 +112,7 @@ const StudentResultsManager = () => {
             userEmail: att.userEmail || studentObj?.email || '',
             rollNo: att.rollNo || studentObj?.rollNo || '',
             department: att.department || studentObj?.department || facultyDept || '',
-            avatar: studentObj?.avatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(att.userName || att.userId)}`
+            avatar: studentObj?.avatar || ''
           };
         });
 
@@ -119,7 +121,7 @@ const StudentResultsManager = () => {
       console.error('Failed to fetch student results:', err);
       setDataError({
         status: getErrorStateType(err),
-        message: err.message || 'Unable to load student results from Firestore.'
+        message: err.message || 'Unable to load student results from the database.'
       });
     } finally {
       setLoading(false);
@@ -137,7 +139,7 @@ const StudentResultsManager = () => {
     return `${m}m ${s}s`;
   };
 
-  // Per-Test Results Overview metrics from genuine Firestore records
+  // Per-Test Results Overview metrics from genuine database records
   const testOverviewRows = useMemo(() => {
     return tests.map(test => {
       const assignedList = Array.isArray(test.assignedTo) ? test.assignedTo : [];
@@ -359,7 +361,8 @@ const StudentResultsManager = () => {
             : 0;
         }),
         backgroundColor: '#7C3AED',
-        borderRadius: 8
+        borderRadius: 8,
+        maxBarThickness: 48
       }
     ]
   };
@@ -514,7 +517,7 @@ const StudentResultsManager = () => {
                 <FiBarChart2 className="text-primary" />
                 <span>Average Performance per Assessment</span>
               </h3>
-              <div className="h-56 flex items-center justify-center">
+              <div className={uniqueTestOptions.length > 0 ? 'relative w-full h-56' : 'h-56 flex items-center justify-center'}>
                 {uniqueTestOptions.length > 0 ? (
                   <Bar
                     data={barChartData}
@@ -522,7 +525,7 @@ const StudentResultsManager = () => {
                       responsive: true,
                       maintainAspectRatio: false,
                       plugins: { legend: { display: false } },
-                      scales: { y: { min: 0, max: 100 } }
+                      scales: { x: { offset: true }, y: { min: 0, max: 100 } }
                     }}
                   />
                 ) : (
@@ -535,7 +538,7 @@ const StudentResultsManager = () => {
               <h3 className="text-sm font-extrabold text-slate-800 uppercase tracking-wider">
                 Outcome Spread
               </h3>
-              <div className="h-56 flex items-center justify-center">
+              <div className={attempts.length > 0 ? 'relative w-full h-56' : 'h-56 flex items-center justify-center'}>
                 {attempts.length > 0 ? (
                   <Doughnut
                     data={pieChartData}
@@ -653,7 +656,7 @@ const StudentResultsManager = () => {
                       <tr key={att.id} className="hover:bg-slate-55/20 transition-colors">
                         <td className="px-5 py-4">
                           <div className="flex items-center space-x-3">
-                            <img src={att.avatar} alt="Student" className="w-8 h-8 rounded-xl object-cover bg-slate-100 border" />
+                            <UserAvatar name={att.userName} src={att.avatar} size="sm" />
                             <div>
                               <p className="font-bold text-slate-800 text-xs leading-none mb-1">{att.userName}</p>
                               <p className="text-[10px] text-slate-400">

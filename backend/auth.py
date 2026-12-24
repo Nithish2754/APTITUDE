@@ -1,30 +1,50 @@
-import base64
-import json
+"""
+JWT Authentication & Password Hashing utilities for AptiNexus (SQLite + FastAPI).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
 import os
 import re
+import secrets
 import time
-from typing import Dict, Optional
+from pathlib import Path
+from typing import Any, Dict, Iterable, Optional
 
-import httpx
+import jwt
 from dotenv import load_dotenv
-from cryptography import x509
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding
 from fastapi import Depends, HTTPException, Request
 
-load_dotenv()
-FIREBASE_PROJECT_ID = os.getenv("FIREBASE_PROJECT_ID", "aptinexus-72982")
-GOOGLE_CERTS_URL = (
-    "https://www.googleapis.com/robot/v1/metadata/x509/"
-    "securetoken@system.gserviceaccount.com"
-)
-UID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,128}$")
+from database import BASE_DIR, get_db, row_to_user_dict
 
-_cert_cache: Dict[str, object] = {
-    "certs": {},
-    "expires_at": 0.0,
-}
+load_dotenv()
+
+UID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,128}$")
+JWT_ALGORITHM = "HS256"
+JWT_EXP_SECONDS = int(os.getenv("JWT_EXP_SECONDS", str(7 * 24 * 3600)))
+_SECRET_FILE = BASE_DIR / ".jwt_secret"
+_cached_secret: Optional[str] = None
+
+
+def get_jwt_secret() -> str:
+    global _cached_secret
+    env_secret = os.getenv("JWT_SECRET_KEY", "").strip()
+    if env_secret:
+        return env_secret
+    if _cached_secret:
+        return _cached_secret
+    if _SECRET_FILE.exists():
+        _cached_secret = _SECRET_FILE.read_text(encoding="utf-8").strip()
+        if _cached_secret:
+            return _cached_secret
+    _cached_secret = secrets.token_urlsafe(48)
+    try:
+        _SECRET_FILE.write_text(_cached_secret, encoding="utf-8")
+    except OSError:
+        pass
+    return _cached_secret
 
 
 def validate_uid_format(uid: str) -> str:
@@ -33,121 +53,94 @@ def validate_uid_format(uid: str) -> str:
     return uid
 
 
-def _b64url_decode(segment: str) -> bytes:
-    rem = len(segment) % 4
-    if rem:
-        segment += "=" * (4 - rem)
-    return base64.urlsafe_b64decode(segment.encode("ascii"))
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 150_000)
+    return f"pbkdf2_sha256$150000${salt}${dk.hex()}"
 
 
-def _get_google_public_certs(force_refresh: bool = False) -> Dict[str, object]:
-    now = time.time()
-    if not force_refresh and _cert_cache["certs"] and now < _cert_cache["expires_at"]:
-        return _cert_cache["certs"]
-
+def verify_password(password: str, stored_hash: str) -> bool:
     try:
-        with httpx.Client(timeout=10.0) as http_client:
-            resp = http_client.get(GOOGLE_CERTS_URL)
-            resp.raise_for_status()
-            raw_certs = resp.json()
-            cache_control = resp.headers.get("cache-control", "")
-            max_age = 3600
-            m = re.search(r"max-age=(\d+)", cache_control)
-            if m:
-                max_age = max(60, int(m.group(1)))
-    except Exception as exc:
-        if _cert_cache["certs"]:
-            return _cert_cache["certs"]
-        raise HTTPException(
-            status_code=503,
-            detail="Authentication verification service is temporarily unavailable.",
-        ) from exc
-
-    parsed = {}
-    for kid, pem_str in raw_certs.items():
-        cert = x509.load_pem_x509_certificate(pem_str.encode("utf-8"))
-        parsed[kid] = cert.public_key()
-
-    _cert_cache["certs"] = parsed
-    _cert_cache["expires_at"] = now + max_age
-    return parsed
+        algo, iters_str, salt, hex_digest = stored_hash.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        iters = int(iters_str)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iters)
+        return hmac.compare_digest(dk.hex(), hex_digest)
+    except Exception:
+        return False
 
 
-def verify_firebase_id_token(token: str) -> Dict[str, object]:
-    """
-    Verifies a Firebase Auth ID token (RS256) against Google's official X.509 certificates
-    and enforces issuer, audience, expiration, and subject claims.
-    """
-    parts = token.split(".")
-    if len(parts) != 3:
-        raise HTTPException(status_code=401, detail="Malformed authentication token.")
-
-    try:
-        header = json.loads(_b64url_decode(parts[0]))
-        payload = json.loads(_b64url_decode(parts[1]))
-        signature = _b64url_decode(parts[2])
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail="Invalid authentication token encoding.") from exc
-
-    if header.get("alg") != "RS256" or not header.get("kid"):
-        raise HTTPException(status_code=401, detail="Unsupported authentication token algorithm.")
-
-    kid = header["kid"]
-    certs = _get_google_public_certs()
-    public_key = certs.get(kid)
-    if public_key is None:
-        certs = _get_google_public_certs(force_refresh=True)
-        public_key = certs.get(kid)
-    if public_key is None:
-        raise HTTPException(status_code=401, detail="Authentication token signing key not recognized.")
-
-    signed_content = f"{parts[0]}.{parts[1]}".encode("ascii")
-    try:
-        public_key.verify(
-            signature,
-            signed_content,
-            padding.PKCS1v15(),
-            hashes.SHA256(),
-        )
-    except InvalidSignature as exc:
-        raise HTTPException(status_code=401, detail="Invalid authentication token signature.") from exc
-
+def create_access_token(user: Dict[str, Any]) -> str:
     now = int(time.time())
-    expected_issuer = f"https://securetoken.google.com/{FIREBASE_PROJECT_ID}"
-    exp = payload.get("exp")
-    iat = payload.get("iat")
-    auth_time = payload.get("auth_time")
-    sub = payload.get("sub")
+    payload = {
+        "sub": user["uid"],
+        "email": user["email"],
+        "role": user["role"],
+        "iat": now,
+        "exp": now + JWT_EXP_SECONDS,
+    }
+    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
-    if not isinstance(exp, (int, float)) or exp <= now:
-        raise HTTPException(status_code=401, detail="Authentication token has expired.")
-    if not isinstance(iat, (int, float)) or iat > now + 300:
-        raise HTTPException(status_code=401, detail="Authentication token issued-at time is invalid.")
-    if isinstance(auth_time, (int, float)) and auth_time > now + 300:
-        raise HTTPException(status_code=401, detail="Authentication token auth_time is invalid.")
-    if payload.get("aud") != FIREBASE_PROJECT_ID:
-        raise HTTPException(status_code=401, detail="Authentication token audience mismatch.")
-    if payload.get("iss") != expected_issuer:
-        raise HTTPException(status_code=401, detail="Authentication token issuer mismatch.")
+
+def decode_access_token(token: str) -> Dict[str, Any]:
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+    except jwt.ExpiredSignatureError as exc:
+        raise HTTPException(status_code=401, detail="Authentication token has expired.") from exc
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(status_code=401, detail="Invalid authentication token.") from exc
+
+    sub = payload.get("sub")
     if not isinstance(sub, str) or not UID_PATTERN.match(sub):
         raise HTTPException(status_code=401, detail="Authentication token subject is invalid.")
 
     return {
         "uid": sub,
         "email": payload.get("email"),
-        "email_verified": bool(payload.get("email_verified", False)),
+        "role": payload.get("role"),
+        "email_verified": True,
         "claims": payload,
     }
 
 
-def get_current_user(request: Request) -> Dict[str, object]:
+def get_current_user(request: Request) -> Dict[str, Any]:
     auth_header: Optional[str] = request.headers.get("Authorization")
     if not auth_header or not auth_header.startswith("Bearer "):
         raise HTTPException(
             status_code=401,
-            detail="Authentication required. Provide a valid Bearer ID token.",
+            detail="Authentication required. Provide a valid Bearer token.",
         )
     token = auth_header.split(" ", 1)[1].strip()
     if not token:
         raise HTTPException(status_code=401, detail="Empty authentication token.")
-    return verify_firebase_id_token(token)
+    return decode_access_token(token)
+
+
+def get_verified_user_profile(
+    auth_user: Dict[str, Any],
+    allowed_roles: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    uid = str(auth_user.get("uid") or "")
+    if not uid:
+        raise HTTPException(status_code=401, detail="Authenticated user identifier is missing.")
+
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE uid = ?", (uid,)).fetchone()
+
+    if not row:
+        raise HTTPException(status_code=412, detail="User profile not found.")
+
+    profile = row_to_user_dict(row)
+    if profile.get("status") == "Suspended":
+        raise HTTPException(status_code=403, detail="Your account has been suspended. Please contact your administrator.")
+
+    role = profile.get("role") or "student"
+    if role == "staff":
+        role = "faculty"
+
+    if allowed_roles is not None and role not in set(allowed_roles):
+        raise HTTPException(status_code=403, detail="User role is not authorized for this action.")
+
+    profile["effectiveRole"] = role
+    return profile

@@ -1,5 +1,5 @@
 import React from 'react';
-import { firebaseService } from '../firebase/firebaseService';
+import { firebaseService } from '../services/aptitudeService';
 
 /**
  * Reusable status banner / card for Loading, Error, Offline, and Empty states.

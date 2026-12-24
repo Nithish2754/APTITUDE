@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import { ASSESSMENT_RULES } from '../../utils/categories';
 import {
   FiClock, FiBookmark, FiChevronLeft, FiChevronRight,
@@ -147,7 +147,7 @@ const TestFlow = () => {
     }
   }, [user, testId, bookmarked]);
 
-  // Sync progress to Firestore examSessions/{uid}_{testId}
+  // Sync progress to server exam session store
   const syncSessionToServer = useCallback(async (immediate = false) => {
     if (!user?.uid || !testId || !isStarted || isTerminatedRef.current || isSubmittedRef.current) {
       return;
@@ -282,7 +282,7 @@ const TestFlow = () => {
     }
   }, [testId, user]);
 
-  // Execute Sign-Out countdown once termination is saved to Firestore
+  // Execute Sign-Out countdown once termination is persisted on server
   useEffect(() => {
     if (!terminationPersisted || signingOutCountdown === null) return;
     if (signingOutCountdown <= 0) {
@@ -913,11 +913,11 @@ const TestFlow = () => {
     const isResuming = !!resumePendingSession;
 
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-white flex items-center justify-center p-4 sm:p-8">
         <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="max-w-2xl w-full bg-white border border-slate-200 rounded-3xl shadow-xl p-8 text-left"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-2xl w-full bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-left"
         >
           <div className="flex justify-between items-center mb-5">
             <span className="px-3.5 py-1 bg-primary/10 text-primary rounded-full text-xs font-bold uppercase tracking-wider">
@@ -1045,10 +1045,10 @@ const TestFlow = () => {
   const isCurrentMarked = currentQuestion && markedForReview.includes(currentQuestion.id);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col justify-between select-none">
+    <div className="min-h-screen bg-white text-slate-900 flex flex-col justify-between select-none">
 
       {/* Distraction-Minimized Header */}
-      <header className="h-20 bg-white border-b border-slate-200/50 px-6 flex items-center justify-between sticky top-0 z-30 shadow-sm">
+      <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">
         <div className="flex items-center space-x-3">
           <img src="/logo.png" alt="AptiNexus" className="h-9 w-auto object-contain" />
           <span className="hidden sm:inline-block h-4 w-px bg-slate-300" />
@@ -1210,7 +1210,7 @@ const TestFlow = () => {
 
         {/* Right: Question Navigation Grid & Live Counters */}
         <aside className="lg:col-span-4 space-y-6 text-left">
-          <div className="glass p-5 rounded-3xl border border-slate-200/50 shadow-premium space-y-5">
+          <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-5">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-800">Question Navigator</h3>
               <span className="text-[11px] font-bold text-slate-400">

@@ -1,68 +1,54 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { motion, AnimatePresence } from 'framer-motion';
-import { FiMail, FiLock, FiEye, FiEyeOff, FiAlertCircle, FiCheckCircle } from 'react-icons/fi';
+import { FiMail, FiLock, FiEye, FiEyeOff, FiAlertCircle, FiCheckCircle, FiShield, FiArrowLeft } from 'react-icons/fi';
 
 const Login = () => {
   const { login, resendVerificationEmailDuringLogin } = useAuth();
-  const navigate  = useNavigate();
+  const navigate = useNavigate();
 
-  const [role, setRole]         = useState('student');
-  const [email, setEmail]       = useState('');
+  const [role, setRole] = useState('student');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPw, setShowPw]     = useState(false);
+  const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(false);
-  const [error, setError]       = useState('');
-  const [loading, setLoading]   = useState(false);
-  const [isUnverified, setIsUnverified]   = useState(false);
-  const [resending, setResending]         = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [isUnverified, setIsUnverified] = useState(false);
+  const [resending, setResending] = useState(false);
   const [resendSuccess, setResendSuccess] = useState('');
 
   useEffect(() => {
     if (error && error !== 'Your email is not verified. Please verify your email before logging in.') {
-      const timer = setTimeout(() => {
-        setError('');
-      }, 5000);
+      const timer = setTimeout(() => setError(''), 5000);
       return () => clearTimeout(timer);
     }
   }, [error]);
 
   useEffect(() => {
     if (resendSuccess) {
-      const timer = setTimeout(() => {
-        setResendSuccess('');
-      }, 5000);
+      const timer = setTimeout(() => setResendSuccess(''), 5000);
       return () => clearTimeout(timer);
     }
   }, [resendSuccess]);
 
   const translateError = (err) => {
-    const code = err.code || '';
-    const isEmulator = import.meta.env.VITE_USE_EMULATORS === 'true';
-    if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
-      return isEmulator
-        ? 'Account not found in the local Auth Emulator (http://127.0.0.1:4000/auth). Live Firebase accounts are separate — create this user in the Emulator UI or register first.'
-        : 'Invalid email or password, or no account found with this email.';
+    if (err?.status === 401) {
+      return err.message || 'Invalid email or password.';
     }
-    if (code === 'auth/wrong-password')    return 'Incorrect password. Please try again.';
-    if (code === 'auth/invalid-email')     return 'Please enter a valid email address.';
-    if (code === 'auth/too-many-requests') return 'Too many attempts. Please wait a moment.';
-    if (code === 'auth/email-not-verified') return 'Your email is not verified. Please verify your email before logging in.';
-    return err.message || 'Login failed. Please try again.';
+    return err?.message || 'Login failed. Please try again.';
   };
 
   const handleResendVerification = async () => {
-    if (!email || !password) return setError('Please enter your email and password to resend verification email.');
+    if (!email || !password) return setError('Please enter your email and password first.');
     setResending(true);
     setResendSuccess('');
     setError('');
     try {
       await resendVerificationEmailDuringLogin(email.trim(), password);
-      setResendSuccess('Verification email resent successfully! Please check your inbox.');
+      setResendSuccess('Account verified.');
     } catch (err) {
-      console.error(err);
-      setError(err.message || 'Failed to resend verification email.');
+      setError(err.message || 'Action failed.');
     } finally {
       setResending(false);
     }
@@ -76,15 +62,14 @@ const Login = () => {
     setResendSuccess('');
     setLoading(true);
     try {
-      const profile = await login(email.trim(), password);
-      // Role validation
+      const profile = await login(email.trim(), password, role);
       if (role === 'student' && profile.role !== 'student') {
-        setError('This account is not a student account. Select the correct role.');
+        setError('This account is not a student account. Select Staff instead.');
         setLoading(false);
         return;
       }
-      if (role === 'faculty' && profile.role !== 'faculty' && profile.role !== 'hod' && profile.role !== 'admin') {
-        setError('This account is not a staff account. Select the correct role.');
+      if (role === 'faculty' && !['faculty', 'hod', 'admin'].includes(profile.role)) {
+        setError('This account is not a staff account. Select Student instead.');
         setLoading(false);
         return;
       }
@@ -92,9 +77,6 @@ const Login = () => {
       navigate(`/${profile.role}`);
     } catch (err) {
       console.error(err);
-      if (err.code === 'auth/email-not-verified') {
-        setIsUnverified(true);
-      }
       setError(translateError(err));
     } finally {
       setLoading(false);
@@ -102,192 +84,199 @@ const Login = () => {
   };
 
   return (
-    <div
-      className="min-h-screen flex items-center justify-center p-4"
-      style={{ background: 'linear-gradient(135deg, #f0f2f8 0%, #e8ecf7 100%)' }}
-    >
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="w-full max-w-sm"
-      >
-        <div className="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
-          {/* Brand bar */}
-          <div className="h-1.5 w-full" style={{ background: 'linear-gradient(90deg, #3B4FE8, #7B3FF2, #00C4CC)' }} />
+    <div className="min-h-screen bg-background text-slate-900 grid grid-cols-1 lg:grid-cols-12">
+      {/* Left Institutional Brief */}
+      <div className="hidden lg:flex lg:col-span-5 bg-slate-50 border-r border-slate-200 p-12 flex-col justify-between text-left">
+        <Link to="/" className="inline-flex items-center space-x-2.5">
+          <img src="/logo.png" alt="" width={36} height={36} className="h-9 w-9 object-contain" />
+          <span className="text-base font-semibold text-slate-900 font-manrope">AptiNexus</span>
+        </Link>
 
-          <div className="p-8">
-            {/* Logo + title */}
-            <div className="flex flex-col items-center mb-7">
-              <img src="/logo.png" alt="AptiNexus" className="h-16 w-16 object-contain mb-3" />
-              <h1 className="text-base font-extrabold text-center uppercase tracking-wide" style={{ color: '#1A1F5E' }}>
-                AptiNexus Portal
-              </h1>
-              <p className="text-[11px] text-slate-400 font-medium mt-0.5">Sri Sairam Engineering College</p>
-              {import.meta.env.VITE_USE_EMULATORS === 'true' && (
-                <span className="mt-2 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold">
-                  Local Emulator Mode Active (127.0.0.1:9099)
-                </span>
-              )}
+        <div className="space-y-6 max-w-md">
+          <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-md bg-background border border-slate-200 text-xs font-medium text-slate-700">
+            <FiShield aria-hidden="true" className="w-3.5 h-3.5 text-primary" />
+            <span>Sri Sairam Engineering College</span>
+          </div>
+          <h2 className="text-2xl font-semibold text-slate-900 leading-tight">
+            Sign in to department aptitude assessments.
+          </h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Students attend assigned three-set tests and practice banks. Staff manage curated question sets and batch evaluations.
+          </p>
+          <dl className="pt-4 border-t border-slate-200 grid grid-cols-2 gap-4 text-xs">
+            <div>
+              <dt className="font-semibold text-slate-900">Instant access</dt>
+              <dd className="text-slate-500 mt-0.5">Local SQLite auth with zero read quotas.</dd>
             </div>
+            <div>
+              <dt className="font-semibold text-slate-900">Server graded</dt>
+              <dd className="text-slate-500 mt-0.5">Protected keys and solution reviews.</dd>
+            </div>
+          </dl>
+        </div>
 
-            {/* Error */}
-            <AnimatePresence>
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0, transition: { duration: 0.2 } }}
-                  className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-xs flex flex-col space-y-2 relative"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setError('')}
-                    className="absolute top-2 right-2 text-rose-400 hover:text-rose-600 transition-colors font-bold text-sm leading-none focus:outline-none cursor-pointer select-none"
-                    aria-label="Close alert"
-                  >
-                    &times;
-                  </button>
-                  <div className="flex items-start space-x-2 pr-6">
-                    <FiAlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{error}</span>
-                  </div>
+        <p className="text-xs text-slate-500">
+          {new Date().getFullYear()} AptiNexus Departmental Assessment Portal
+        </p>
+      </div>
+
+      {/* Right Sign-In Form */}
+      <div className="lg:col-span-7 flex flex-col justify-center items-center p-6 sm:p-12 bg-background">
+        <div className="w-full max-w-md space-y-6">
+          <div className="flex items-center justify-between">
+            <Link to="/" className="inline-flex items-center space-x-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors">
+              <FiArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
+              <span>Back to home</span>
+            </Link>
+            <img src="/logo.png" alt="AptiNexus" width={32} height={32} className="h-8 w-8 lg:hidden" />
+          </div>
+
+          <div className="text-left">
+            <h1 className="text-2xl font-semibold text-slate-900">Sign in</h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Choose your portal role and enter your credentials.
+            </p>
+          </div>
+
+          {error && (
+            <div role="alert" className="p-3.5 rounded-md bg-slate-50 border border-danger text-danger text-xs flex items-start justify-between">
+              <div className="flex items-start space-x-2">
+                <FiAlertCircle aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <span>{error}</span>
                   {isUnverified && (
                     <button
                       type="button"
                       onClick={handleResendVerification}
                       disabled={resending}
-                      className="self-start text-[11px] font-bold text-primary hover:underline flex items-center mt-1 disabled:opacity-60 cursor-pointer"
+                      className="block mt-1.5 font-semibold text-primary hover:underline"
                     >
-                      {resending && (
-                        <svg className="animate-spin h-3 w-3 text-primary mr-1 shrink-0" fill="none" viewBox="0 0 24 24">
-                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                        </svg>
-                      )}
-                      <span>Resend Verification Email</span>
+                      Verify account
                     </button>
                   )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Success message */}
-            <AnimatePresence>
-              {resendSuccess && (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0, transition: { duration: 0.2 } }}
-                  className="mb-4 p-3 rounded-lg bg-green-50 border border-green-200 text-green-600 text-xs flex items-start justify-between relative"
-                >
-                  <div className="flex items-start space-x-2 pr-6">
-                    <FiCheckCircle className="w-4 h-4 shrink-0 mt-0.5 text-green-500" />
-                    <span>{resendSuccess}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setResendSuccess('')}
-                    className="absolute top-2 right-2 text-green-400 hover:text-green-600 transition-colors font-bold text-sm leading-none focus:outline-none cursor-pointer select-none"
-                    aria-label="Close alert"
-                  >
-                    &times;
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {/* Role Radio */}
-              <div className="flex items-center space-x-8">
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input type="radio" name="role" value="faculty"
-                    checked={role === 'faculty'}
-                    onChange={() => { setRole('faculty'); setEmail(''); }}
-                    className="w-4 h-4 accent-primary"
-                  />
-                  <span className="text-sm font-bold text-slate-700">Staff</span>
-                </label>
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input type="radio" name="role" value="student"
-                    checked={role === 'student'}
-                    onChange={() => { setRole('student'); setEmail(''); }}
-                    className="w-4 h-4 accent-primary"
-                  />
-                  <span className="text-sm font-bold text-slate-700">Student</span>
-                </label>
+                </div>
               </div>
+              <button type="button" aria-label="Dismiss error" onClick={() => setError('')} className="text-slate-500 hover:text-slate-900 font-semibold ml-2">&times;</button>
+            </div>
+          )}
 
-              {/* Email — plain, no domain suffix */}
-              <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30 transition-all overflow-hidden">
-                <FiMail className="ml-3 w-4 h-4 text-slate-400 shrink-0" />
+          {resendSuccess && (
+            <div className="p-3.5 rounded-md bg-slate-50 border border-success text-success text-xs flex items-center space-x-2">
+              <FiCheckCircle aria-hidden="true" className="w-4 h-4 shrink-0" />
+              <span>{resendSuccess}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-5 text-left">
+            <fieldset>
+              <legend className="block text-xs font-semibold text-slate-800 mb-1.5">Portal account type</legend>
+              <div className="grid grid-cols-2 p-1 rounded-md bg-slate-50 border border-slate-200 gap-1">
+                <button
+                  type="button"
+                  onClick={() => { setRole('student'); setEmail(''); }}
+                  className={`py-2 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                    role === 'student' ? 'bg-background text-slate-900 border border-slate-200' : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Student
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setRole('faculty'); setEmail(''); }}
+                  className={`py-2 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                    role === 'faculty' ? 'bg-background text-slate-900 border border-slate-200' : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Staff and Faculty
+                </button>
+              </div>
+            </fieldset>
+
+            <div>
+              <label htmlFor="login-email" className="block text-xs font-semibold text-slate-800 mb-1.5">Email address</label>
+              <div className="relative">
+                <FiMail aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder={role === 'student' ? 'student@sairamtap.edu.in' : 'staff@example.com'}
-                  className="flex-1 px-3 py-2.5 text-sm bg-transparent text-slate-800 placeholder-slate-400 focus:outline-none"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-md border border-slate-300 bg-background text-sm text-slate-900 placeholder-slate-400"
                   required
                   autoComplete="email"
                 />
               </div>
+            </div>
 
-              {/* Password */}
-              <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30 transition-all overflow-hidden">
-                <FiLock className="ml-3 w-4 h-4 text-slate-400 shrink-0" />
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="login-password" className="block text-xs font-semibold text-slate-800">Password</label>
+                <Link to="/forgot-password" className="text-xs font-medium text-primary hover:underline">
+                  Forgot password?
+                </Link>
+              </div>
+              <div className="relative">
+                <FiLock aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  id="login-password"
+                  name="password"
                   type={showPw ? 'text' : 'password'}
                   value={password}
                   onChange={e => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="flex-1 px-3 py-2.5 text-sm bg-transparent text-slate-800 placeholder-slate-400 focus:outline-none"
+                  placeholder="Enter your password"
+                  className="w-full pl-10 pr-10 py-2.5 rounded-md border border-slate-300 bg-background text-sm text-slate-900 placeholder-slate-400"
                   required
                   autoComplete="current-password"
                 />
-                <button type="button" onClick={() => setShowPw(!showPw)}
-                  className="px-3 text-slate-400 hover:text-slate-600 transition-colors">
-                  {showPw ? <FiEyeOff className="w-4 h-4" /> : <FiEye className="w-4 h-4" />}
+                <button
+                  type="button"
+                  aria-label={showPw ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowPw(!showPw)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  {showPw ? <FiEyeOff aria-hidden="true" className="w-4 h-4" /> : <FiEye aria-hidden="true" className="w-4 h-4" />}
                 </button>
               </div>
-
-              {/* Login button */}
-              <button
-                type="submit" disabled={loading}
-                className="w-full py-2.5 rounded-lg text-white font-bold text-sm transition-all disabled:opacity-60 flex items-center justify-center"
-                style={{ background: '#C0392B' }}
-              >
-                {loading
-                  ? <svg className="animate-spin h-5 w-5" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                    </svg>
-                  : 'Login'
-                }
-              </button>
-
-              {/* Remember me */}
-              <label className="flex items-center space-x-2 cursor-pointer">
-                <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}
-                  className="w-3.5 h-3.5 accent-primary" />
-                <span className="text-xs text-slate-500">Remember?</span>
-              </label>
-            </form>
-
-            {/* Footer links */}
-            <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col items-center space-y-2">
-              <div className="flex items-center space-x-4 text-xs">
-                <Link to="/register" className="font-semibold text-primary hover:underline">
-                  New Registration
-                </Link>
-                <span className="text-slate-300">·</span>
-                <Link to="/forgot-password" className="text-slate-400 hover:text-slate-600 hover:underline">
-                  Forgot Password?
-                </Link>
-              </div>
             </div>
-          </div>
+
+            <label htmlFor="login-remember" className="flex items-center space-x-2 cursor-pointer">
+              <input
+                id="login-remember"
+                name="remember"
+                type="checkbox"
+                checked={remember}
+                onChange={e => setRemember(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 accent-primary"
+              />
+              <span className="text-xs text-slate-600">Remember my email on this device</span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="key key--primary w-full py-2.5 text-sm font-semibold"
+            >
+              {loading ? (
+                <svg aria-hidden="true" className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+              ) : (
+                'Sign in'
+              )}
+            </button>
+          </form>
+
+          <p className="text-center text-xs text-slate-500 pt-4 border-t border-slate-200">
+            Need an account?{' '}
+            <Link to="/register" className="font-semibold text-primary hover:underline">
+              Create a new registration
+            </Link>
+          </p>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 };

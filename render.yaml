@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: aptinexus
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: aptinexus-sqlite-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: APTITUDE_DB_PATH
+        value: /data/aptitude.db
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: JWT_EXP_SECONDS
+        value: "604800"

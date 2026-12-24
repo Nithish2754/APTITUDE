@@ -1,20 +1,34 @@
 import React from 'react';
-import { Outlet } from 'react-router-dom';
-import Navbar from '../components/Navbar';
+import DashboardLayout from './DashboardLayout';
+import { useAuth } from '../context/AuthContext';
+import { getDepartmentFromHODEmail } from '../utils/roleUtils';
+import {
+  FiGrid, FiUsers, FiBriefcase, FiTrendingUp, FiBook,
+  FiFileText, FiAward, FiSettings, FiUser
+} from 'react-icons/fi';
 
 const HODLayout = () => {
-  return (
-    <div className="min-h-screen bg-background">
-      <Navbar />
+  const { user } = useAuth();
+  const deptName = user?.department?.trim() || getDepartmentFromHODEmail(user?.email || '');
 
-      <div className="pt-20">
-        <main className="min-h-[calc(100vh-80px)] p-5 md:p-8">
-          <div className="max-w-7xl mx-auto">
-            <Outlet />
-          </div>
-        </main>
-      </div>
-    </div>
+  const hodMenuItems = [
+    { name: 'Overview',            path: '/hod/dashboard', icon: FiGrid },
+    { name: 'Students',            path: '/hod/students',  icon: FiUsers },
+    { name: 'Faculty',             path: '/hod/faculty',   icon: FiBriefcase },
+    { name: 'Analytics',           path: '/hod/analytics', icon: FiTrendingUp },
+    { name: 'Question Bank',       path: '/hod/questions', icon: FiBook },
+    { name: 'Tests & Schedule',    path: '/hod/tests',     icon: FiFileText },
+    { name: 'Results Ledger',      path: '/hod/results',   icon: FiAward },
+    { name: 'Export Reports',      path: '/hod/reports',   icon: FiFileText },
+    { name: 'Department Settings', path: '/hod/settings',  icon: FiSettings },
+    { name: 'Profile',             path: '/hod/profile',   icon: FiUser },
+  ];
+
+  return (
+    <DashboardLayout
+      customMenuItems={hodMenuItems}
+      portalLabel={`HOD • ${deptName || 'Department'}`}
+    />
   );
 };
 

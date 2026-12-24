@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import Navbar from '../../components/Navbar';
 import Footer from '../../components/Footer';
 import { Doughnut, Bar } from 'react-chartjs-2';
@@ -13,6 +13,7 @@ import { FiTrendingUp, FiActivity, FiClock, FiCheck, FiX, FiAward, FiArrowLeft, 
 import { motion } from 'framer-motion';
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement, Title);
+ChartJS.defaults.animation = false;
 
 const ResultPage = () => {
   const { testId } = useParams();
@@ -34,7 +35,7 @@ const ResultPage = () => {
         return;
       }
 
-      // Load the latest attempt for this user and test from Firestore
+      // Load the latest attempt for this user and test from the backend database
       try {
         const match = await firebaseService.getAttemptForStudentTest(user.uid, testId);
         if (match) {
@@ -67,9 +68,9 @@ const ResultPage = () => {
 
   if (error || !attempt) {
     return (
-      <div className="min-h-screen flex flex-col justify-between bg-background text-slate-800">
+      <div className="min-h-screen flex flex-col justify-between bg-white text-slate-900">
         <Navbar />
-        <main className="flex-1 max-w-lg w-full mx-auto px-4 pt-36 pb-20 text-center space-y-4">
+        <main className="flex-1 max-w-lg w-full mx-auto px-4 py-20 text-center space-y-4">
           <FiAlertTriangle className="w-10 h-10 text-rose-500 mx-auto" />
           <h2 className="text-lg font-extrabold text-slate-800">Result Unavailable</h2>
           <p className="text-xs text-slate-500">{error || 'No examination attempt found.'}</p>
@@ -115,7 +116,7 @@ const ResultPage = () => {
         data: topicScores,
         backgroundColor: '#2563EB',
         borderRadius: 8,
-        barThickness: 24
+        maxBarThickness: 44
       }
     ]
   };
@@ -125,27 +126,27 @@ const ResultPage = () => {
   const violationLogs = Array.isArray(attempt.violationLogs) ? attempt.violationLogs : [];
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-background text-slate-800 transition-colors duration-300">
+    <div className="min-h-screen flex flex-col justify-between bg-white text-slate-900">
       <Navbar />
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 pt-32 pb-20 space-y-8">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-10 space-y-8">
         
         {/* Back Link */}
         <div className="text-left">
           <Link 
             to="/student/dashboard" 
-            className="inline-flex items-center space-x-2 text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors"
+            className="inline-flex items-center space-x-2 text-xs font-semibold text-slate-500 hover:text-slate-900 transition-colors"
           >
             <FiArrowLeft />
-            <span>Go to Dashboard</span>
+            <span>Back to Student Dashboard</span>
           </Link>
         </div>
 
         {/* Top Header Card: Summary Pass/Fail/Terminated */}
         <motion.div 
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className={`glass p-6 sm:p-8 rounded-3xl border text-left flex flex-col md:flex-row items-center justify-between relative overflow-hidden shadow-premium ${attempt.status === 'Terminated – Rule Violation' ? 'border-rose-500/30 bg-rose-500/10' : isPass ? 'border-emerald-500/20 bg-emerald-500/5' : 'border-rose-500/20 bg-rose-500/5'}`}
+          className={`p-6 sm:p-8 rounded-2xl border border-slate-200 border-l-4 bg-white text-left flex flex-col md:flex-row items-center justify-between ${attempt.status === 'Terminated – Rule Violation' ? 'border-l-rose-600' : isPass ? 'border-l-emerald-600' : 'border-l-rose-600'}`}
         >
           <div className="space-y-3 z-10 text-center md:text-left">
             <div className="flex items-center justify-center md:justify-start space-x-3">
@@ -222,7 +223,7 @@ const ResultPage = () => {
             <h3 className="text-sm font-extrabold text-slate-800 uppercase tracking-wider text-left">
               Accuracy Ratio
             </h3>
-            <div className="h-52 flex items-center justify-center">
+            <div className="relative w-full h-52">
               <Doughnut 
                 data={doughnutData} 
                 options={{
@@ -258,14 +259,14 @@ const ResultPage = () => {
             </h3>
             
             {topics.length > 0 ? (
-              <div className="h-56">
+              <div className="relative w-full h-56">
                 <Bar 
                   data={topicChartData} 
                   options={{
                     responsive: true,
                     maintainAspectRatio: false,
                     plugins: { legend: { display: false } },
-                    scales: { y: { min: 0, max: 100 } }
+                    scales: { x: { offset: true }, y: { min: 0, max: 100 } }
                   }} 
                 />
               </div>

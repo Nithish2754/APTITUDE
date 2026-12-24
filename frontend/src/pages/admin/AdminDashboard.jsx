@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { firebaseService } from '../../firebase/firebaseService';
+import { firebaseService } from '../../services/aptitudeService';
 import {
   FiShield, FiUsers, FiBook, FiCheckCircle,
   FiTrash2, FiUserCheck, FiPlus, FiFileText, FiActivity, FiLayers
@@ -12,11 +12,13 @@ import {
   PointElement, LineElement, ArcElement, Title, Tooltip, Legend, Filler
 } from 'chart.js';
 import { DataStateBanner, getErrorStateType } from '../../components/DataStateBanner';
+import UserAvatar from '../../components/UserAvatar';
 
 ChartJS.register(
   CategoryScale, LinearScale, BarElement, PointElement,
   LineElement, ArcElement, Title, Tooltip, Legend, Filler
 );
+ChartJS.defaults.animation = false;
 
 const TAB_ALIASES = {
   faculty: 'faculty-management',
@@ -41,12 +43,12 @@ const AdminDashboard = () => {
   const resolvedInitialTab = TAB_ALIASES[initialTabParam] || initialTabParam || 'dashboard';
   const [activeTab, setActiveTab] = useState(resolvedInitialTab);
 
-  // Categories list (loaded from Firestore systemConfig/categories)
+  // Categories list (loaded from systemConfig/categories)
   const [categories, setCategories] = useState([]);
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState('#2563EB');
 
-  // System Configurations (loaded from Firestore systemConfig/settings)
+  // System Configurations (loaded from systemConfig/settings)
   const [smtpEnabled, setSmtpEnabled] = useState(true);
   const [baselinePassRate, setBaselinePassRate] = useState(60);
   const [maxFullscreenViolations, setMaxFullscreenViolations] = useState(2);
@@ -108,7 +110,7 @@ const AdminDashboard = () => {
       console.error('Admin fetch error:', err);
       setDataError({
         status: getErrorStateType(err),
-        message: err.message || 'Unable to load platform data from Firestore.'
+        message: err.message || 'Unable to load platform data from the database.'
       });
     } finally {
       setLoading(false);
@@ -157,7 +159,7 @@ const AdminDashboard = () => {
       setCategories(nextCategories);
       setNewCatName('');
     } catch (err) {
-      setActionError(err.message || 'Failed to save category to Firestore.');
+      setActionError(err.message || 'Failed to save category to the database.');
     }
   };
 
@@ -168,7 +170,7 @@ const AdminDashboard = () => {
       await firebaseService.saveAptitudeCategories(nextCategories);
       setCategories(nextCategories);
     } catch (err) {
-      setActionError(err.message || 'Failed to delete category from Firestore.');
+      setActionError(err.message || 'Failed to delete category from the database.');
     }
   };
 
@@ -183,7 +185,7 @@ const AdminDashboard = () => {
         maxFullscreenViolations,
         maintenanceMode
       });
-      setConfigSuccess('Platform configurations saved to Firestore.');
+      setConfigSuccess('Platform configurations saved to database.');
       setTimeout(() => setConfigSuccess(''), 3000);
     } catch (err) {
       setActionError(err.message || 'Failed to save platform configurations.');
@@ -196,7 +198,7 @@ const AdminDashboard = () => {
     setActionError('');
     try {
       await updateProfile({ name: profileName.trim(), avatar: profileAvatar.trim() });
-      setProfileSuccess('Administrator profile updated in Firestore.');
+      setProfileSuccess('Administrator profile updated successfully.');
       setTimeout(() => setProfileSuccess(''), 3000);
     } catch (err) {
       setActionError(err.message || 'Failed to update administrator profile.');
@@ -254,7 +256,10 @@ const AdminDashboard = () => {
           borderColor: '#2563EB',
           backgroundColor: 'rgba(37, 99, 235, 0.1)',
           fill: true,
-          tension: 0.35
+          tension: 0.35,
+          borderWidth: 2.5,
+          pointRadius: 5,
+          pointHoverRadius: 7
         }
       ]
     };
@@ -281,7 +286,8 @@ const AdminDashboard = () => {
           label: 'Exam Submissions',
           data: labels.map(l => countsByMonth.get(l)),
           backgroundColor: '#10B981',
-          borderRadius: 6
+          borderRadius: 6,
+          maxBarThickness: 48
         }
       ]
     };
@@ -327,11 +333,7 @@ const AdminDashboard = () => {
               <tr key={u.uid} className="hover:bg-slate-55/20 transition-colors">
                 <td className="px-6 py-4">
                   <div className="flex items-center space-x-3.5">
-                    <img
-                      src={u.avatar || `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(u.name || u.uid)}`}
-                      alt="avatar"
-                      className="w-9 h-9 rounded-xl object-cover bg-slate-100 border"
-                    />
+                    <UserAvatar name={u.name} src={u.avatar} size="md" />
                     <div>
                       <p className="font-bold text-slate-800 leading-none mb-1">{u.name || 'Unnamed User'}</p>
                       <p className="text-[9px] text-slate-400 font-mono">
@@ -391,14 +393,16 @@ const AdminDashboard = () => {
     <div className="space-y-8 pb-10">
 
       {/* Title block */}
-      <div className="border-b border-slate-200 pb-5 text-left">
-        <h1 className="text-2xl font-extrabold font-manrope text-slate-800 leading-none mb-2 flex items-center space-x-2">
-          <FiShield className="text-primary w-7 h-7" />
-          <span>Platform Administrator Console</span>
-        </h1>
-        <p className="text-sm text-slate-500 leading-none">
-          Live institutional metrics from Firestore across users, departments, assessments, and question banks.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-5 text-left">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 flex items-center space-x-2">
+            <FiShield aria-hidden="true" className="text-primary w-5 h-5" />
+            <span>Platform administrator console</span>
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Live institutional metrics across users, departments, assessments, and question banks.
+          </p>
+        </div>
       </div>
 
       {loading ? (
@@ -422,79 +426,75 @@ const AdminDashboard = () => {
             <DataStateBanner status="error" message={actionError} />
           )}
 
-          {/* Institutional Counters Grid (all derived directly from Firestore collections) */}
+          {/* Institutional Counters Grid */}
           <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
             {[
-              { label: 'Students', value: studentMembers.length, icon: FiUsers, color: 'text-primary bg-blue-500/10' },
-              { label: 'Faculty', value: facultyMembers.length, icon: FiUserCheck, color: 'text-success bg-emerald-500/10' },
-              { label: 'Departments', value: departmentsList.length, icon: FiLayers, color: 'text-amber-500 bg-amber-500/10' },
-              { label: 'Published Tests', value: publishedTests.length, icon: FiFileText, color: 'text-secondary bg-purple-500/10' },
-              { label: 'Completed Attempts', value: completedAttempts.length, icon: FiActivity, color: 'text-emerald-600 bg-emerald-500/10' },
-              { label: 'Question Bank', value: questions.length, icon: FiBook, color: 'text-cyan-500 bg-cyan-500/10' }
+              { label: 'Students', value: studentMembers.length, icon: FiUsers, color: 'text-blue-700 bg-blue-50' },
+              { label: 'Faculty', value: facultyMembers.length, icon: FiUserCheck, color: 'text-emerald-700 bg-emerald-50' },
+              { label: 'Departments', value: departmentsList.length, icon: FiLayers, color: 'text-amber-700 bg-amber-50' },
+              { label: 'Published Tests', value: publishedTests.length, icon: FiFileText, color: 'text-slate-700 bg-slate-100' },
+              { label: 'Completed Attempts', value: completedAttempts.length, icon: FiActivity, color: 'text-emerald-700 bg-emerald-50' },
+              { label: 'Question Bank', value: questions.length, icon: FiBook, color: 'text-sky-700 bg-sky-50' }
             ].map((stat, idx) => {
               const Icon = stat.icon;
               return (
-                <div key={idx} className="glass p-4 rounded-2xl border border-slate-200/50 shadow-premium flex items-center space-x-3">
-                  <div className={`p-2.5 rounded-xl shrink-0 ${stat.color}`}>
-                    <Icon className="w-5 h-5" />
+                <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-white flex items-center space-x-3">
+                  <div className={`p-2.5 rounded-lg shrink-0 ${stat.color}`}>
+                    <Icon className="w-4 h-4" />
                   </div>
                   <div>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1 leading-none">{stat.label}</p>
-                    <h3 className="text-xl font-extrabold text-slate-800 leading-none">{stat.value}</h3>
+                    <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mb-1 leading-none">{stat.label}</p>
+                    <h3 className="text-lg font-extrabold text-slate-900 tabular-nums leading-none">{stat.value}</h3>
                   </div>
                 </div>
               );
             })}
           </div>
 
-          {/* Sub-tabs navigation */}
-          <div className="flex space-x-2 border-b border-slate-200 pb-1.5 overflow-x-auto">
-            {[
-              { id: 'dashboard', label: 'Dashboard' },
-              { id: 'user-management', label: `All Users (${users.length})` },
-              { id: 'faculty-management', label: `Faculty (${facultyMembers.length})` },
-              { id: 'student-management', label: `Students (${studentMembers.length})` },
-              { id: 'hod-management', label: `HODs (${hodMembers.length})` },
-              { id: 'question-bank', label: `Question Bank (${questions.length})` },
-              { id: 'analytics', label: 'Analytics' },
-              { id: 'categories', label: 'Categories' },
-              { id: 'settings', label: 'Settings' },
-              { id: 'profile', label: 'Profile' }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => handleTabSelect(tab.id)}
-                className={`px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${activeTab === tab.id ? 'bg-primary text-white shadow-premium' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700'}`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
           {/* TAB: DASHBOARD OVERVIEW */}
           {activeTab === 'dashboard' && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="glass p-6 rounded-3xl border border-slate-200/60 shadow-premium">
-                  <h3 className="text-sm font-extrabold text-slate-800 uppercase tracking-wider mb-4">
-                    User Registration Trend (from Firestore users)
+                <div className="cut p-6">
+                  <h3 className="text-sm font-semibold text-slate-900 mb-4">
+                    User registration trend
                   </h3>
-                  <div className="h-56 flex items-center justify-center">
+                  <div className={registrationTrendChart ? 'relative w-full h-56' : 'h-56 flex items-center justify-center'}>
                     {registrationTrendChart ? (
-                      <Line data={registrationTrendChart} options={{ responsive: true, maintainAspectRatio: false }} />
+                      <Line
+                        data={registrationTrendChart}
+                        options={{
+                          responsive: true,
+                          maintainAspectRatio: false,
+                          scales: {
+                            x: { offset: true },
+                            y: { beginAtZero: true, ticks: { precision: 0 } }
+                          }
+                        }}
+                      />
                     ) : (
                       <p className="text-xs text-slate-400">No dated user registration records found.</p>
                     )}
                   </div>
                 </div>
 
-                <div className="glass p-6 rounded-3xl border border-slate-200/60 shadow-premium">
-                  <h3 className="text-sm font-extrabold text-slate-800 uppercase tracking-wider mb-4">
-                    Platform Assessment Activity (from Firestore attempts)
+                <div className="cut p-6">
+                  <h3 className="text-sm font-semibold text-slate-900 mb-4">
+                    Platform assessment activity
                   </h3>
-                  <div className="h-56 flex items-center justify-center">
+                  <div className={platformActivityChart ? 'relative w-full h-56' : 'h-56 flex items-center justify-center'}>
                     {platformActivityChart ? (
-                      <Bar data={platformActivityChart} options={{ responsive: true, maintainAspectRatio: false }} />
+                      <Bar
+                        data={platformActivityChart}
+                        options={{
+                          responsive: true,
+                          maintainAspectRatio: false,
+                          scales: {
+                            x: { offset: true },
+                            y: { beginAtZero: true, ticks: { precision: 0 } }
+                          }
+                        }}
+                      />
                     ) : (
                       <p className="text-xs text-slate-400">No examination attempts recorded yet.</p>
                     )}
@@ -503,30 +503,30 @@ const AdminDashboard = () => {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                <div className="glass p-5 rounded-2xl border border-slate-200/60">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">Total Tests (Active / Draft)</p>
-                  <p className="text-xl font-extrabold text-slate-800 mt-1">
+                <div className="cut p-5">
+                  <p className="text-xs font-medium text-slate-500">Total tests (active / draft)</p>
+                  <p className="text-base font-semibold text-slate-900 num mt-1">
                     {tests.length} ({publishedTests.length} Active, {tests.length - publishedTests.length} Draft)
                   </p>
                 </div>
-                <div className="glass p-5 rounded-2xl border border-slate-200/60">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">Total Attempts (Completed / Terminated)</p>
-                  <p className="text-xl font-extrabold text-slate-800 mt-1">
+                <div className="cut p-5">
+                  <p className="text-xs font-medium text-slate-500">Total attempts (completed / terminated)</p>
+                  <p className="text-base font-semibold text-slate-900 num mt-1">
                     {attempts.length} ({completedAttempts.length} Completed, {terminatedAttempts.length} Terminated)
                   </p>
                 </div>
-                <div className="glass p-5 rounded-2xl border border-slate-200/60">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">Active Departments</p>
-                  <p className="text-xs font-semibold text-slate-700 mt-2">
+                <div className="cut p-5">
+                  <p className="text-xs font-medium text-slate-500">Active departments</p>
+                  <p className="text-xs font-semibold text-slate-700 mt-1.5">
                     {departmentsList.length > 0 ? departmentsList.join(', ') : 'No departments assigned yet'}
                   </p>
                 </div>
               </div>
 
               {/* Department Comparisons (real computed metrics) */}
-              <div className="glass p-6 rounded-3xl border border-slate-200/60 shadow-premium text-left">
-                <h3 className="text-sm font-extrabold text-slate-800 uppercase tracking-wider mb-4">
-                  Department Performance Comparison
+              <div className="cut p-6 text-left">
+                <h3 className="text-sm font-semibold text-slate-900 mb-4">
+                  Department performance comparison
                 </h3>
                 {departmentsList.length === 0 ? (
                   <p className="text-xs text-slate-400 py-4">No department records found yet.</p>
@@ -534,13 +534,13 @@ const AdminDashboard = () => {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 text-[10px] font-bold uppercase text-slate-400">
+                        <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                           <th className="py-2.5 pr-4">Department</th>
                           <th className="py-2.5 pr-4">Students</th>
                           <th className="py-2.5 pr-4">Tests</th>
                           <th className="py-2.5 pr-4">Completed</th>
                           <th className="py-2.5 pr-4">Terminated</th>
-                          <th className="py-2.5">Avg Score (%)</th>
+                          <th className="py-2.5">Avg score (%)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -592,22 +592,22 @@ const AdminDashboard = () => {
                   (u.email || '').toLowerCase().includes(userSearch.toLowerCase()) ||
                   (u.department || '').toLowerCase().includes(userSearch.toLowerCase())
                 ),
-                'No registered user accounts found in Firestore.'
+                'No registered user accounts found in database.'
               )}
             </div>
           )}
 
           {/* TAB: FACULTY MANAGEMENT */}
           {activeTab === 'faculty-management' &&
-            renderUserTable(facultyMembers, 'No faculty accounts registered in Firestore yet.')}
+            renderUserTable(facultyMembers, 'No faculty accounts registered yet.')}
 
           {/* TAB: STUDENT MANAGEMENT */}
           {activeTab === 'student-management' &&
-            renderUserTable(studentMembers, 'No student accounts registered in Firestore yet.')}
+            renderUserTable(studentMembers, 'No student accounts registered yet.')}
 
           {/* TAB: HOD MANAGEMENT */}
           {activeTab === 'hod-management' &&
-            renderUserTable(hodMembers, 'No HOD accounts registered in Firestore yet.')}
+            renderUserTable(hodMembers, 'No HOD accounts registered yet.')}
 
           {/* TAB: QUESTION BANK STATS */}
           {activeTab === 'question-bank' && (
@@ -633,11 +633,11 @@ const AdminDashboard = () => {
 
               <div className="glass p-6 rounded-3xl border border-slate-200/60 shadow-premium">
                 <h3 className="text-sm font-extrabold text-slate-800 uppercase mb-4">Question Distribution by Category</h3>
-                <div className="h-64 flex items-center justify-center">
+                <div className={questionBankChart ? 'relative w-full h-64' : 'h-64 flex items-center justify-center'}>
                   {questionBankChart ? (
                     <Doughnut data={questionBankChart} options={{ responsive: true, maintainAspectRatio: false }} />
                   ) : (
-                    <p className="text-xs text-slate-400">No questions stored in Firestore yet.</p>
+                    <p className="text-xs text-slate-400">No questions stored in the database yet.</p>
                   )}
                 </div>
               </div>
@@ -649,9 +649,19 @@ const AdminDashboard = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="glass p-6 rounded-3xl border border-slate-200/60 shadow-premium">
                 <h3 className="text-sm font-extrabold text-slate-800 uppercase mb-4">User Registration Trends</h3>
-                <div className="h-60 flex items-center justify-center">
+                <div className={registrationTrendChart ? 'relative w-full h-60' : 'h-60 flex items-center justify-center'}>
                   {registrationTrendChart ? (
-                    <Line data={registrationTrendChart} options={{ responsive: true, maintainAspectRatio: false }} />
+                    <Line
+                      data={registrationTrendChart}
+                      options={{
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                          x: { offset: true },
+                          y: { beginAtZero: true, ticks: { precision: 0 } }
+                        }
+                      }}
+                    />
                   ) : (
                     <p className="text-xs text-slate-400">No user registration history available.</p>
                   )}
@@ -659,9 +669,19 @@ const AdminDashboard = () => {
               </div>
               <div className="glass p-6 rounded-3xl border border-slate-200/60 shadow-premium">
                 <h3 className="text-sm font-extrabold text-slate-800 uppercase mb-4">Monthly Submissions Volume</h3>
-                <div className="h-60 flex items-center justify-center">
+                <div className={platformActivityChart ? 'relative w-full h-60' : 'h-60 flex items-center justify-center'}>
                   {platformActivityChart ? (
-                    <Bar data={platformActivityChart} options={{ responsive: true, maintainAspectRatio: false }} />
+                    <Bar
+                      data={platformActivityChart}
+                      options={{
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                          x: { offset: true },
+                          y: { beginAtZero: true, ticks: { precision: 0 } }
+                        }
+                      }}
+                    />
                   ) : (
                     <p className="text-xs text-slate-400">No examination submissions recorded yet.</p>
                   )}
@@ -710,7 +730,7 @@ const AdminDashboard = () => {
                     className="w-full py-3 rounded-xl bg-primary hover:bg-primary-dark text-white font-semibold text-xs shadow-premium flex items-center justify-center space-x-1.5"
                   >
                     <FiPlus />
-                    <span>Save Category to Firestore</span>
+                    <span>Save Category</span>
                   </button>
                 </form>
               </div>
@@ -760,6 +780,8 @@ const AdminDashboard = () => {
                   </div>
                   <button
                     type="button"
+                    aria-label="Toggle email notifications"
+                    aria-pressed={smtpEnabled}
                     onClick={() => setSmtpEnabled(!smtpEnabled)}
                     className={`w-12 h-6 rounded-full p-1 transition-colors duration-250 ${smtpEnabled ? 'bg-primary' : 'bg-slate-200'}`}
                   >
@@ -774,6 +796,8 @@ const AdminDashboard = () => {
                   </div>
                   <button
                     type="button"
+                    aria-label="Toggle maintenance mode"
+                    aria-pressed={maintenanceMode}
                     onClick={() => setMaintenanceMode(!maintenanceMode)}
                     className={`w-12 h-6 rounded-full p-1 transition-colors duration-250 ${maintenanceMode ? 'bg-rose-500' : 'bg-slate-200'}`}
                   >
@@ -788,13 +812,14 @@ const AdminDashboard = () => {
                   </div>
                   <input
                     type="range"
+                    aria-label="Target baseline pass percentage"
                     value={baselinePassRate}
                     onChange={(e) => setBaselinePassRate(Number(e.target.value))}
                     min="35"
                     max="90"
                     className="w-full accent-primary bg-slate-200 h-2 rounded-lg cursor-pointer"
                   />
-                  <span className="text-[9px] text-slate-450 mt-1 block">Persisted in Firestore systemConfig/settings.</span>
+                  <span className="text-[9px] text-slate-450 mt-1 block">Persisted in system configuration settings.</span>
                 </div>
 
                 <div>
