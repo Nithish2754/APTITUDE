@@ -748,6 +748,92 @@ class ExamApiMigrationTests(unittest.TestCase):
         )
         self.assertEqual(new_pw_ok.status_code, 200)
 
+    def test_10_turso_http_pipeline_wrapper_and_transactions(self):
+        import json as _json
+        import os
+        import httpx
+
+        captured_calls = []
+
+        def mock_handler(request: httpx.Request) -> httpx.Response:
+            body = _json.loads(request.content.decode("utf-8"))
+            captured_calls.append({"url": str(request.url), "auth": request.headers.get("authorization"), "body": body})
+            results = []
+            next_baton = body.get("baton")
+            has_close = any(r.get("type") == "close" for r in body["requests"])
+            for req_item in body["requests"]:
+                if req_item["type"] == "close":
+                    results.append({"type": "ok", "response": {"type": "close"}})
+                    next_baton = None
+                elif req_item["type"] == "execute":
+                    sql = req_item["stmt"]["sql"]
+                    if sql.strip().upper().startswith("BEGIN"):
+                        next_baton = "baton-tx-1"
+                        results.append({"type": "ok", "response": {"type": "execute", "result": {"cols": [], "rows": [], "affected_row_count": 0}}})
+                    elif sql.strip().upper().startswith("SELECT"):
+                        results.append({
+                            "type": "ok",
+                            "response": {
+                                "type": "execute",
+                                "result": {
+                                    "cols": [{"name": "uid"}, {"name": "score"}, {"name": "note"}],
+                                    "rows": [[
+                                        {"type": "text", "value": "u-1"},
+                                        {"type": "integer", "value": "42"},
+                                        {"type": "null"},
+                                    ]],
+                                    "affected_row_count": 0,
+                                },
+                            },
+                        })
+                    else:
+                        results.append({"type": "ok", "response": {"type": "execute", "result": {"cols": [], "rows": [], "affected_row_count": 1}}})
+            return httpx.Response(200, json={"baton": None if has_close else next_baton, "results": results})
+
+        self.assertEqual(
+            database.normalize_turso_pipeline_url("libsql://aptinexus-db.turso.io/"),
+            "https://aptinexus-db.turso.io/v2/pipeline",
+        )
+
+        mock_client = httpx.Client(transport=httpx.MockTransport(mock_handler))
+        database.set_turso_http_client_for_tests(mock_client)
+        old_override = database._db_path_override
+        old_url = os.environ.get("TURSO_DATABASE_URL")
+        old_tok = os.environ.get("TURSO_AUTH_TOKEN")
+        try:
+            database._db_path_override = None
+            os.environ["TURSO_DATABASE_URL"] = "libsql://aptinexus-db.turso.io"
+            os.environ["TURSO_AUTH_TOKEN"] = "tok-secret"
+            self.assertTrue(database.is_turso_configured())
+
+            with database.get_db(write=True) as conn:
+                conn.executemany("INSERT INTO demo (a, b, c) VALUES (?, ?, ?)", [("x", 10, True), ("y", 2.5, None)])
+                row = conn.execute("SELECT uid, score, note FROM users WHERE uid = ?", ("u-1",)).fetchone()
+                self.assertEqual(row["uid"], "u-1")
+                self.assertEqual(row[1], 42)
+                self.assertIsNone(row["note"])
+
+            self.assertEqual(captured_calls[0]["body"]["requests"][0]["stmt"]["sql"], "BEGIN IMMEDIATE;")
+            self.assertEqual(captured_calls[1]["body"]["baton"], "baton-tx-1")
+            self.assertEqual(captured_calls[1]["body"]["requests"][0]["stmt"]["args"], [
+                {"type": "text", "value": "x"},
+                {"type": "integer", "value": "10"},
+                {"type": "integer", "value": "1"},
+            ])
+            self.assertEqual(captured_calls[-1]["body"]["requests"][-1]["type"], "close")
+        finally:
+            database._db_path_override = old_override
+            if old_url is None:
+                os.environ.pop("TURSO_DATABASE_URL", None)
+            else:
+                os.environ["TURSO_DATABASE_URL"] = old_url
+            if old_tok is None:
+                os.environ.pop("TURSO_AUTH_TOKEN", None)
+            else:
+                os.environ["TURSO_AUTH_TOKEN"] = old_tok
+            database.set_turso_http_client_for_tests(None)
+            mock_client.close()
+
 
 if __name__ == "__main__":
     unittest.main()

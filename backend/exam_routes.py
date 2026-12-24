@@ -26,6 +26,7 @@ from database import (
     json_dumps,
     json_loads,
     now_ms,
+    register_test_reset_hook,
     row_to_user_dict,
 )
 from exam_grading import (
@@ -48,10 +49,27 @@ _LEADERBOARD_CACHE_TTL_SEC = 10.0
 _leaderboard_cache_lock = threading.Lock()
 _leaderboard_cache: Dict[tuple, Dict[str, Any]] = {}
 
+_QUESTION_BANK_CACHE_TTL_SEC = 300.0
+_question_cache_lock = threading.Lock()
+_question_cache: Dict[tuple, Dict[str, Any]] = {}
+
 
 def _invalidate_leaderboard_cache() -> None:
     with _leaderboard_cache_lock:
         _leaderboard_cache.clear()
+
+
+def _invalidate_question_caches() -> None:
+    with _question_cache_lock:
+        _question_cache.clear()
+
+
+def _reset_all_caches() -> None:
+    _invalidate_leaderboard_cache()
+    _invalidate_question_caches()
+
+
+register_test_reset_hook(_reset_all_caches)
 
 
 def _validate_id(val: str) -> str:
@@ -568,18 +586,30 @@ def list_public_questions(
     auth_user: Dict[str, Any] = Depends(get_current_user),
 ):
     get_verified_user_profile(auth_user)
+    cat_key = category.strip() if (category and category.strip().lower() not in {"all", "mixed"}) else None
+    cache_key = ("public_questions", cat_key, limit, offset)
+    now_ts = time.monotonic()
+    with _question_cache_lock:
+        cached = _question_cache.get(cache_key)
+        if cached and (now_ts - cached["ts"]) < _QUESTION_BANK_CACHE_TTL_SEC:
+            return cached["data"]
+
     with get_db() as conn:
         query = "SELECT * FROM questions"
         params: List[Any] = []
-        if category and category.strip().lower() not in {"all", "mixed"}:
+        if cat_key:
             query += " WHERE category = ?"
-            params.append(category.strip())
+            params.append(cat_key)
         query += " ORDER BY created_at DESC, id ASC"
         if limit is not None:
             query += " LIMIT ? OFFSET ?"
             params.extend([limit, offset])
         rows = conn.execute(query, tuple(params)).fetchall()
-        return [_row_to_question(r, include_answer_key=False) for r in rows]
+        data = [_row_to_question(r, include_answer_key=False) for r in rows]
+
+    with _question_cache_lock:
+        _question_cache[cache_key] = {"ts": time.monotonic(), "data": data}
+    return data
 
 
 @router.get("/faculty/questions")
@@ -588,12 +618,20 @@ def list_faculty_questions(
     auth_user: Dict[str, Any] = Depends(get_current_user),
 ):
     get_verified_user_profile(auth_user, allowed_roles=["faculty", "hod", "admin"])
+    cat_key = category.strip() if (category and category.strip().lower() not in {"all", "mixed"}) else None
+    cache_key = ("faculty_questions", cat_key)
+    now_ts = time.monotonic()
+    with _question_cache_lock:
+        cached = _question_cache.get(cache_key)
+        if cached and (now_ts - cached["ts"]) < _QUESTION_BANK_CACHE_TTL_SEC:
+            return cached["data"]
+
     with get_db() as conn:
         where_sql = ""
         params: List[Any] = []
-        if category and category.strip().lower() not in {"all", "mixed"}:
+        if cat_key:
             where_sql = " WHERE q.category = ?"
-            params.append(category.strip())
+            params.append(cat_key)
 
         rows = conn.execute(
             f"""
@@ -616,7 +654,10 @@ def list_faculty_questions(
             )
             doc["explanation"] = r["k_explanation"] or ""
             results.append(doc)
-        return results
+
+    with _question_cache_lock:
+        _question_cache[cache_key] = {"ts": time.monotonic(), "data": results}
+    return results
 
 
 @router.post("/faculty/questions")
@@ -630,7 +671,8 @@ def create_faculty_question(
         now_iso = datetime.now(timezone.utc).isoformat()
         data = req.model_dump()
         public_doc = _save_question_record(conn, qid, data, profile, now_iso, allow_practice_only=False)
-        return {"id": qid, "question": public_doc}
+    _invalidate_question_caches()
+    return {"id": qid, "question": public_doc}
 
 
 @router.post("/faculty/questions/import")
@@ -659,7 +701,8 @@ def import_faculty_questions(
                 payload["createdBy"] = req.createdBy
             _save_question_record(conn, qid, payload, profile, now_iso, allow_practice_only=allow_practice)
             imported += 1
-        return {"count": imported}
+    _invalidate_question_caches()
+    return {"count": imported}
 
 
 @router.put("/faculty/questions/{question_id}")
@@ -690,7 +733,8 @@ def update_faculty_question(
             public_doc["correctAnswer"] = merged["correctAnswer"]
         if "explanation" in merged:
             public_doc["explanation"] = merged["explanation"]
-        return {"id": qid, "question": public_doc}
+    _invalidate_question_caches()
+    return {"id": qid, "question": public_doc}
 
 
 @router.delete("/faculty/questions/{question_id}")
@@ -705,7 +749,8 @@ def delete_faculty_question(
         cur = conn.execute("DELETE FROM questions WHERE id = ?", (qid,))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Question not found.")
-        return {"deleted": True, "id": qid}
+    _invalidate_question_caches()
+    return {"deleted": True, "id": qid}
 
 
 @router.get("/question-groups")
@@ -714,15 +759,27 @@ def list_question_groups(
     auth_user: Dict[str, Any] = Depends(get_current_user),
 ):
     get_verified_user_profile(auth_user)
+    cat_key = category.strip() if (category and category.strip().lower() not in {"all", "mixed"}) else None
+    cache_key = ("question_groups", cat_key)
+    now_ts = time.monotonic()
+    with _question_cache_lock:
+        cached = _question_cache.get(cache_key)
+        if cached and (now_ts - cached["ts"]) < _QUESTION_BANK_CACHE_TTL_SEC:
+            return cached["data"]
+
     with get_db() as conn:
         query = "SELECT * FROM question_groups"
         params: List[Any] = []
-        if category and category.strip().lower() not in {"all", "mixed"}:
+        if cat_key:
             query += " WHERE category = ?"
-            params.append(category.strip())
+            params.append(cat_key)
         query += " ORDER BY created_at DESC, id ASC"
         rows = conn.execute(query, tuple(params)).fetchall()
-        return [sanitize_group_for_delivery(_row_to_group(r)) for r in rows]
+        data = [sanitize_group_for_delivery(_row_to_group(r)) for r in rows]
+
+    with _question_cache_lock:
+        _question_cache[cache_key] = {"ts": time.monotonic(), "data": data}
+    return data
 
 
 @router.post("/faculty/question-groups")
@@ -826,7 +883,8 @@ def save_faculty_question_group(
             )
             saved_questions.append(saved_q)
 
-        return {"group": saved_group, "questions": saved_questions}
+    _invalidate_question_caches()
+    return {"group": saved_group, "questions": saved_questions}
 
 
 # ---------------------------------------------------------------------------

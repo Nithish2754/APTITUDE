@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from auth_routes import router as auth_router
-from database import BASE_DIR, init_db
+from database import BASE_DIR, init_db, is_turso_configured
 from exam_routes import router as exam_router
 from seed_sqlite import seed_all_banks
 
@@ -78,7 +78,11 @@ app.include_router(exam_router)
 @app.get("/api/health")
 def health_check():
     """Lightweight health probe for local and deployed environments."""
-    return {"status": "ok", "service": "aptinexus-aptitude-sqlite-api"}
+    return {
+        "status": "ok",
+        "service": "aptinexus-aptitude-api",
+        "database": "turso" if is_turso_configured() else "sqlite",
+    }
 
 
 # Serve built Vite SPA directly when frontend/dist exists (single-server deployment)
@@ -101,4 +105,8 @@ else:
     @app.get("/", include_in_schema=False)
     def root_status():
         """Root probe for backend-only deployments (e.g. Render API + Vercel UI)."""
-        return {"status": "ok", "service": "aptinexus-aptitude-sqlite-api"}
+        return {
+            "status": "ok",
+            "service": "aptinexus-aptitude-api",
+            "database": "turso" if is_turso_configured() else "sqlite",
+        }
