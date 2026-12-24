@@ -266,7 +266,7 @@ export const isPracticeOnlyCategory = (categoryName) =>
 export const ASSESSMENT_RULES = {
   baselinePassPercentage: 60,
   certificateUnlockPercentage: 80,
-  maxFullscreenViolations: 2, // Default policy: 1 warning allowed; terminate on 2nd violation
+  maxFullscreenViolations: 3, // Default policy: 2 warnings allowed; 3rd violation auto-submits as Completed
   allowTerminatedAttemptsInLeaderboard: false,
   timerGraceSeconds: 30
 };

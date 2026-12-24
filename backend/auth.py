@@ -6,12 +6,14 @@ import time
 from typing import Dict, Optional
 
 import httpx
+from dotenv import load_dotenv
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from fastapi import Depends, HTTPException, Request
 
+load_dotenv()
 FIREBASE_PROJECT_ID = os.getenv("FIREBASE_PROJECT_ID", "aptinexus-72982")
 GOOGLE_CERTS_URL = (
     "https://www.googleapis.com/robot/v1/metadata/x509/"

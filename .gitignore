@@ -25,24 +25,24 @@ dist-ssr/
 *.sw?
 
 # Python virtual environments & caches
-aptitude-api/venv/
-aptitude-api/venv2/
-aptitude-api/__pycache__/
-aptitude-api/**/__pycache__/
+backend/venv/
+backend/venv2/
+backend/__pycache__/
+backend/**/__pycache__/
 __pycache__/
 *.pyc
 .pytest_cache/
 
 # Environment overrides & private credentials (placeholder .env & credentials/ are tracked; real overrides & JSON keys are ignored)
-.env.local
-.env.*.local
-aptitude-api/.env.local
-aptitude-api/.env.*.local
-aptitude-api/credentials/*.json
+frontend/.env.local
+frontend/.env.*.local
+backend/.env.local
+backend/.env.*.local
+backend/credentials/*.json
 *firebase-adminsdk*.json
 *serviceAccount*.json
 *service-account*.json
-!aptitude-api/credentials/serviceAccountKey.example.json
+!backend/credentials/serviceAccountKey.example.json
 
 # Runtime state & emulators
 emulator-data/

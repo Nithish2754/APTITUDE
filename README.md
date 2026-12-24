@@ -10,7 +10,7 @@
 |---|---|---|
 | **Frontend UI & Dashboards** | React 19, Vite 8, Tailwind CSS, Chart.js | Role-guarded routes (`student`, `faculty`, `hod`, `admin`), UID-scoped exam session recovery only; renders `Loading`, `Success`, `Empty`, `Error`, and `Offline` states explicitly via `DataStateBanner`. |
 | **Auth & Institutional Data** | Firebase Auth + Cloud Firestore (`aptinexus-72982`) | Single authoritative store for users, questions, shared contexts, tests, exam sessions, attempts, notifications, practice progress, and bookmarks. |
-| **Protected Backend APIs** | FastAPI (`aptitude-api/`, port `8000`) + Firebase Admin SDK | Verifies Firebase ID tokens (`RS256`), executes server-side exam start/timing/grading, secure practice answer verification, faculty blueprint validation, and filtered leaderboard aggregation. |
+| **Protected Backend APIs** | FastAPI (`backend/`, port `8000`) + Firebase Admin SDK | Verifies Firebase ID tokens (`RS256`), executes server-side exam start/timing/grading, secure practice answer verification, faculty blueprint validation, and filtered leaderboard aggregation. |
 
 ---
 
@@ -25,9 +25,9 @@
 - **Zero Fake / Mock Data**: No `MOCK_*` fallback arrays or unsafe `localStorage` institutional fallbacks. Daily streaks (`src/utils/streakUtils.js`) compute strictly from server-validated login dates (`Asia/Kolkata`).
 
 ### B. Aptitude Examination & Practice Ecosystem (`FastAPI` + `Firestore`)
-Runs cleanly on **Firebase Spark** by serving privileged operations through FastAPI (`aptitude-api/exam_routes.py` & `aptitude-api/exam_grading.py`) rather than paid Cloud Functions.
+Runs cleanly on **Firebase Spark** by serving privileged operations through FastAPI (`backend/exam_routes.py` & `backend/exam_grading.py`) rather than paid Cloud Functions.
 
-#### Category Access Matrix (`src/utils/categories.js`)
+#### Category Access Matrix (`frontend/src/utils/categories.js`)
 | Category | Student Practice Arena | Faculty Bank & Test Creation | Formal Exam & Results |
 |---|---|---|---|
 | **Quantitative Aptitude** | Yes | Yes | Yes |
@@ -41,11 +41,15 @@ Runs cleanly on **Firebase Spark** by serving privileged operations through Fast
 
 #### Protected Answer Keys & Grading Flow
 - Public `questions/{questionId}` documents **never** contain `correctAnswer` or `explanation`. Authoritative keys reside in `questionAnswerKeys/{questionId}` and `testPrivateKeys/{testId}`, readable only by staff and FastAPI Admin SDK.
-- **Exam Lifecycle (`src/pages/student/TestFlow.jsx`)**:
-  1. **Start (`POST /api/exams/start`)**: Verifies Firebase ID token, active status, email verification, department & assignment eligibility, schedule window (`Draft`/`Scheduled`/`Active`/`Expired`), rejects `Puzzle Solving` tests (`403`), creates/resumes `examSessions/{uid}_{testId}` with server `deadlineAtMs`, and strips answer keys.
-  2. **Proctoring**: Enforces fullscreen entry before starting timer, tracks visibility/tab switches and clipboard/context restrictions, and applies configurable violation limits cleanly with idempotent termination.
-  3. **Submit (`POST /api/exams/submit`)**: Uses Firestore transactions (`attempts/{uid}_{testId}`) to grade exclusively on the backend.
+- **Exam Lifecycle (`frontend/src/pages/student/TestFlow.jsx`)**:
+  1. **Start (`POST /api/exams/start`)**: Verifies Firebase ID token, active status, email verification, department & assignment eligibility, schedule window (`Draft`/`Scheduled`/`Active`/`Expired`), rejects `Puzzle Solving` tests (`403`), assigns **Set A / B / C (15 questions/set)** with **randomized question order** per student when 3-Set Mode is enabled, creates/resumes `examSessions/{uid}_{testId}` with server `deadlineAtMs`, and strips answer keys.
+  2. **Proctoring**: Enforces fullscreen entry before starting timer, blocks copy/cut/paste/context-menu/`F12`/`PrintScreen`, monitors fullscreen exit, tab switch (`visibilitychange`), and window blur; issues **2 warnings** with automatic fullscreen re-entry and **auto-submits progress as `Completed` on the 3rd violation**.
+  3. **Submit (`POST /api/exams/submit`)**: Uses Firestore transactions (`attempts/{uid}_{testId}`) to grade exclusively on the backend against the student's assigned set/questions.
   4. **Post-Exam Review (`POST /api/exams/review`)**: Reveals explanations and correct answers only after submission and when `allowReview` is enabled.
+- **Topic-Based 3-Set Paper Builder & Question Banks**:
+  - **Faculty 3-Set Mode (`frontend/src/pages/faculty/FacultyDashboard.jsx`)**: Teachers pick a category & topic and either **auto-pick 3 random sets of 15 questions** (`Set A`, `Set B`, `Set C`) or **manually select questions** distributed into 3 shuffled sets so neighboring students do not receive identical papers.
+  - **Quantitative Aptitude Bank**: **3,069** questions across **33 topics** (minimum **45** unique questions per topic) via `backend/extract_questions.py` and `backend/topup_quant_45.py`.
+  - **Logical Reasoning Bank**: **884** questions across **19 topics** (minimum **45** unique questions per topic) via `backend/extract_reasoning.py` and `backend/topup_reasoning_45.py`.
 - **Practice & Leaderboard APIs**:
   - `POST /api/practice/check-answer`: Evaluates practice submissions securely and updates `studentPracticeProgress/{uid}` isolated from formal exam scores.
   - `GET /api/leaderboard`: Aggregates eligible `Completed` exam attempts with department filtering, duplicate guard, and demo exclusion.
@@ -74,25 +78,54 @@ Runs cleanly on **Firebase Spark** by serving privileged operations through Fast
 
 Deploy rules whenever edited:
 ```bash
+cd firebase
 firebase deploy --only firestore:rules
 ```
 
 ---
 
-## 4. Collaborator Setup & Local Run Guide
+## 4. Folder Structure (`frontend` / `backend` / `firebase`)
+
+```text
+APTITUDE/
+├── frontend/                   # React 19 + Vite 8 + Tailwind CSS client app
+│   ├── public/                 # Static assets
+│   ├── src/                    # Components, pages, context, routes, Firebase client config
+│   ├── .env                    # VITE_FIREBASE_* & VITE_API_BASE_URL
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.js
+├── backend/                    # FastAPI (Python) protected API & grading server
+│   ├── credentials/            # Firebase Admin SDK service account JSON (gitignored)
+│   ├── .env                    # FIREBASE_PROJECT_ID, FIREBASE_SERVICE_ACCOUNT_PATH, CORS_ORIGINS
+│   ├── app.py
+│   ├── auth.py
+│   ├── exam_routes.py
+│   ├── exam_grading.py
+│   ├── firebase_admin_service.py
+│   └── requirements.txt
+└── firebase/                   # Firebase DB rules, indexes, project config & Cloud Functions
+    ├── functions/
+    ├── .firebaserc
+    ├── firebase.json
+    ├── firestore.indexes.json
+    └── firestore.rules
+```
+
+## 5. Collaborator Setup & Local Run Guide
 
 ### Prerequisites
 - Node.js 20+, Python 3.11+, Git.
 
 ### Private Files Needed Locally (Never Commit to Git)
-1. Root **`.env`** *(from `.env.example`)*: `VITE_FIREBASE_*`, `VITE_API_BASE_URL=http://localhost:8000/api`.
-2. **`aptitude-api/credentials/<service-account>.json`**: Firebase Admin SDK JSON for `aptinexus-72982`.
-3. **`aptitude-api/.env`** *(from `aptitude-api/.env.example`)*: `FIREBASE_PROJECT_ID=aptinexus-72982`, `FIREBASE_SERVICE_ACCOUNT_PATH=./credentials/<filename>.json`, `CORS_ORIGINS`.
+1. **`frontend/.env`** *(from `frontend/.env.example`)*: `VITE_FIREBASE_*`, `VITE_API_BASE_URL=http://localhost:8000/api`.
+2. **`backend/credentials/serviceAccountKey.json`**: Firebase Admin SDK JSON for `aptinexus-72982`.
+3. **`backend/.env`** *(from `backend/.env.example`)*: `FIREBASE_PROJECT_ID=aptinexus-72982`, `FIREBASE_SERVICE_ACCOUNT_PATH=./credentials/serviceAccountKey.json`, `CORS_ORIGINS`.
 
 ### Start Development Servers
 **1. FastAPI Backend (`http://localhost:8000`)**
 ```bash
-cd aptitude-api
+cd backend
 python -m venv venv
 # Windows: .\venv\Scripts\activate
 pip install -r requirements.txt
@@ -101,21 +134,31 @@ uvicorn app:app --host 0.0.0.0 --port 8000
 
 **2. Vite + React Frontend (`http://localhost:5173`)**
 ```bash
+cd frontend
 npm install
 npm run dev -- --host
 ```
 
 ---
 
-## 5. Verification Commands
-- **Frontend Lint & Build**: `npm run lint` and `npm run build`.
+## 6. Verification Commands
+- **Frontend Lint & Build**:
+  ```bash
+  cd frontend
+  npm run lint
+  npm run build
+  ```
 - **Backend Automated Test Suite**:
   ```bash
-  cd aptitude-api
+  cd backend
   python -m unittest -v test_expansion_api.py test_exam_api.py
   ```
-- **Question Bank Import & Idempotency Audit** (`--dry-run` / `--commit`):
+- **Question Bank Extraction & Top-Up** (`--dry-run` / `--commit` / `--import-firestore`):
   ```bash
-  cd aptitude-api
+  cd backend
+  python extract_questions.py --import-firestore
+  python topup_quant_45.py --dry-run
+  python extract_reasoning.py --import-firestore
+  python topup_reasoning_45.py --dry-run
   python import_large_banks.py --dry-run
   ```

@@ -1,0 +1,112 @@
+[
+  {
+    "id": "q-qa-9a2798e8421e",
+    "category": "Quantitative Aptitude",
+    "topic": "Permutations and Combinations",
+    "subtopic": "Permutations and Combinations",
+    "questionType": "single_mcq",
+    "difficulty": "Medium",
+    "question": "How many 2-digit numbers with distinct digits can be formed using 11 non-zero digits?",
+    "options": [
+      "121",
+      "110",
+      "55",
+      "99"
+    ],
+    "correctAnswer": "110",
+    "explanation": "Number of permutations = P(11, 2) = 11! / 9! = 110.",
+    "marks": 4,
+    "negativeMarks": 1,
+    "timeLimit": 60,
+    "status": "Active",
+    "source": "AptiNexus Quantitative Bank"
+  },
+  {
+    "id": "q-qa-abfce687c776",
+    "category": "Quantitative Aptitude",
+    "topic": "Permutations and Combinations",
+    "subtopic": "Permutations and Combinations",
+    "questionType": "single_mcq",
+    "difficulty": "Hard",
+    "question": "In how many distinct ways can 6 people be seated around a circular table?",
+    "options": [
+      "126",
+      "720",
+      "114",
+      "120"
+    ],
+    "correctAnswer": "120",
+    "explanation": "Circular permutations of 6 distinct people = (6 - 1)! = 5! = 120.",
+    "marks": 4,
+    "negativeMarks": 1,
+    "timeLimit": 75,
+    "status": "Active",
+    "source": "AptiNexus Quantitative Bank"
+  },
+  {
+    "id": "q-qa-1f4b51b1f129",
+    "category": "Quantitative Aptitude",
+    "topic": "Permutations and Combinations",
+    "subtopic": "Permutations and Combinations",
+    "questionType": "single_mcq",
+    "difficulty": "Easy",
+    "question": "In how many ways can a committee of 5 members be selected from a group of 12 people?",
+    "options": [
+      "95040",
+      "792",
+      "804",
+      "782"
+    ],
+    "correctAnswer": "792",
+    "explanation": "Number of ways = C(12, 5) = 12! / (5! × 7!) = 792.",
+    "marks": 4,
+    "negativeMarks": 1,
+    "timeLimit": 60,
+    "status": "Active",
+    "source": "AptiNexus Quantitative Bank"
+  },
+  {
+    "id": "q-qa-02c240c94a32",
+    "category": "Quantitative Aptitude",
+    "topic": "Permutations and Combinations",
+    "subtopic": "Permutations and Combinations",
+    "questionType": "single_mcq",
+    "difficulty": "Hard",
+    "question": "In how many distinct ways can 8 people be seated around a circular table?",
+    "options": [
+      "5040",
+      "40320",
+      "5048",
+      "5032"
+    ],
+    "correctAnswer": "5040",
+    "explanation": "Circular permutations of 8 distinct people = (8 - 1)! = 7! = 5040.",
+    "marks": 4,
+    "negativeMarks": 1,
+    "timeLimit": 75,
+    "status": "Active",
+    "source": "AptiNexus Quantitative Bank"
+  },
+  {
+    "id": "q-qa-05048bef53a1",
+    "category": "Quantitative Aptitude",
+    "topic": "Permutations and Combinations",
+    "subtopic": "Permutations and Combinations",
+    "questionType": "single_mcq",
+    "difficulty": "Easy",
+    "question": "In how many ways can a committee of 3 members be selected from a group of 13 people?",
+    "options": [
+      "280",
+      "299",
+      "1716",
+      "286"
+    ],
+    "correctAnswer": "286",
+    "explanation": "Number of ways = C(13, 3) = 13! / (3! × 10!) = 286.",
+    "marks": 4,
+    "negativeMarks": 1,
+    "timeLimit": 60,
+    "status": "Active",
+    "source": "AptiNexus Quantitative Bank"
+  }
+]

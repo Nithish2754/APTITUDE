@@ -618,6 +618,94 @@ class ExamApiMigrationTests(unittest.TestCase):
             self.assertEqual(bad_res.json()["progress"]["totalAttempted"], 2)
             self.assertEqual(bad_res.json()["progress"]["totalCorrect"], 1)
 
+    def test_three_set_15_question_exam_start_grade_and_review(self):
+        # Create 45 questions (15 per set: A, B, C)
+        all_ids = []
+        snapshots = []
+        for idx in range(1, 46):
+            qid = f"qset-{idx}"
+            all_ids.append(qid)
+            q_doc = {
+                "id": qid,
+                "category": "Quantitative Aptitude",
+                "topic": "Percentages",
+                "difficulty": "Medium",
+                "question": f"Sample Q{idx}?",
+                "options": ["10", "20", "30", "40"],
+                "marks": 4,
+                "negativeMarks": 1,
+            }
+            self.fake_db.store.setdefault("questions", {})[qid] = q_doc
+            self.fake_db.store.setdefault("questionAnswerKeys", {})[qid] = {"questionId": qid, "correctAnswer": "20", "explanation": f"Exp {idx}"}
+            snapshots.append(q_doc)
+
+        set_a = all_ids[0:15]
+        set_b = all_ids[15:30]
+        set_c = all_ids[30:45]
+
+        self.fake_db.store.setdefault("users", {})["fac-1"] = {"uid": "fac-1", "role": "faculty", "email": "fac@sairam.edu.in", "status": "Active", "department": "CSE"}
+        self.fake_db.store.setdefault("users", {})["stu-cse-2"] = {"uid": "stu-cse-2", "role": "student", "name": "Bob", "email": "bob@sairamtap.edu.in", "status": "Active", "department": "CSE"}
+        self.fake_db.store.setdefault("tests", {})["test-3set"] = {
+            "id": "test-3set",
+            "title": "Percentages 3-Set",
+            "category": "Quantitative Aptitude",
+            "duration": 20,
+            "questions": all_ids,
+            "questionSets": {"A": set_a, "B": set_b, "C": set_c},
+            "threeSetMode": True,
+            "questionsPerSet": 15,
+            "questionSnapshots": snapshots,
+            "totalQuestions": 15,
+            "marks": 60,
+            "status": "Active",
+            "assignedTo": ["all"],
+            "department": "CSE",
+            "negativeMarkingEnabled": True,
+            "allowReview": True,
+        }
+
+        with patch.object(auth_module, "_get_google_public_certs", return_value={"test-kid-1": self.rsa_public}):
+            fac_h = self._auth_headers("fac-1", "fac@sairam.edu.in")
+            val_res = self.client.post(
+                "/api/faculty/validate-test-blueprint",
+                headers=fac_h,
+                json={
+                    "category": "Quantitative Aptitude",
+                    "questions": all_ids,
+                    "duration": 20,
+                    "threeSetMode": True,
+                    "questionsPerSet": 15,
+                    "questionSets": {"A": set_a, "B": set_b, "C": set_c},
+                },
+            )
+            self.assertEqual(val_res.status_code, 200)
+            self.assertEqual(val_res.json()["totalQuestions"], 15)
+
+            stu1_h = self._auth_headers("stu-cse-1", "alice@sairamtap.edu.in")
+            s1_res = self.client.post("/api/exams/start", headers=stu1_h, json={"testId": "test-3set"})
+            self.assertEqual(s1_res.status_code, 200)
+            s1_data = s1_res.json()
+            self.assertIn(s1_data["assignedSet"], ("A", "B", "C"))
+            self.assertEqual(len(s1_data["questions"]), 15)
+            self.assertEqual(s1_data["test"]["totalQuestions"], 15)
+            self.assertEqual(s1_data["test"]["marks"], 60)
+
+            # Submit all 15 questions correctly
+            answers = {q["id"]: "20" for q in s1_data["questions"]}
+            sub_res = self.client.post("/api/exams/submit", headers=stu1_h, json={"testId": "test-3set", "answers": answers})
+            self.assertEqual(sub_res.status_code, 200)
+            attempt = sub_res.json()["attempt"]
+            self.assertEqual(attempt["score"], 60)
+            self.assertEqual(attempt["totalMarks"], 60)
+            self.assertEqual(attempt["correctCount"], 15)
+            self.assertEqual(attempt["skippedCount"], 0)
+            self.assertEqual(attempt["assignedSet"], s1_data["assignedSet"])
+
+            # Post-exam review returns only the 15 assigned questions
+            rev_res = self.client.post("/api/exams/review", headers=stu1_h, json={"testId": "test-3set"})
+            self.assertEqual(rev_res.status_code, 200)
+            self.assertEqual(len(rev_res.json()["questions"]), 15)
+
 
 if __name__ == "__main__":
     unittest.main()

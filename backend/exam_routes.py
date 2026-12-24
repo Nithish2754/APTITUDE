@@ -6,7 +6,9 @@ Replaces the Firebase Cloud Functions (`startExamSession`, `submitAndGradeExam`,
 runs completely on Firebase Spark without Blaze billing.
 """
 
+import hashlib
 import logging
+import random
 import threading
 import time
 from datetime import datetime, timezone
@@ -124,6 +126,9 @@ class FacultyTestBlueprintValidateRequest(BaseModel):
     questions: List[str] = Field(default_factory=list)
     duration: int = Field(default=20, ge=1, le=600)
     negativeMarkingEnabled: bool = True
+    threeSetMode: bool = False
+    questionsPerSet: int = Field(default=15, ge=1, le=100)
+    questionSets: Optional[Dict[str, List[str]]] = None
 
 
 def _resolve_groups_map(db: Any, test: Dict[str, Any], questions: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -211,6 +216,22 @@ def start_exam_session(
     duration_ms = duration_minutes * 60 * 1000
     session_ref = db.collection("examSessions").document(attempt_id)
 
+    def _assign_set_and_order() -> tuple[Optional[str], Optional[List[str]]]:
+        q_sets = test.get("questionSets")
+        if isinstance(q_sets, dict) and len(q_sets) > 0:
+            set_keys = sorted([str(k) for k, v in q_sets.items() if isinstance(v, list) and len(v) > 0])
+            if set_keys:
+                digest = hashlib.sha256(f"{student['uid']}:{test_id}".encode("utf-8")).hexdigest()
+                chosen_key = set_keys[int(digest[:8], 16) % len(set_keys)]
+                chosen_ids = [str(qid) for qid in q_sets[chosen_key]]
+                random.Random(f"{student['uid']}:{test_id}:{chosen_key}").shuffle(chosen_ids)
+                return chosen_key, chosen_ids
+        if test.get("randomizeOrder") and isinstance(test.get("questions"), list):
+            shuffled = [str(qid) for qid in test["questions"]]
+            random.Random(f"{student['uid']}:{test_id}").shuffle(shuffled)
+            return None, shuffled
+        return None, None
+
     def _create_or_resume_session(tx):
         snap = session_ref.get(transaction=tx) if hasattr(session_ref, "get") else tx.get(session_ref)
         if getattr(snap, "exists", False):
@@ -227,6 +248,7 @@ def start_exam_session(
                 )
             return existing
 
+        assigned_set, assigned_q_ids = _assign_set_and_order()
         iso_now = datetime.fromtimestamp(current_ms / 1000.0, tz=timezone.utc).isoformat()
         created = {
             "id": attempt_id,
@@ -244,6 +266,8 @@ def start_exam_session(
             "status": "IN_PROGRESS",
             "createdAt": iso_now,
             "lastSavedAt": iso_now,
+            **({"assignedSet": assigned_set} if assigned_set else {}),
+            **({"assignedQuestionIds": assigned_q_ids} if assigned_q_ids else {}),
         }
         tx.set(session_ref, created)
         return created
@@ -251,16 +275,23 @@ def start_exam_session(
     session_data = run_firestore_transaction(db, _create_or_resume_session)
 
     # Load sanitized questions without exposing correctAnswer or explanation
-    sanitized_questions: List[Dict[str, Any]] = []
+    raw_sanitized: List[Dict[str, Any]] = []
     if isinstance(test.get("questionSnapshots"), list) and len(test["questionSnapshots"]) > 0:
-        sanitized_questions = [sanitize_question_for_exam(q) for q in test["questionSnapshots"]]
+        raw_sanitized = [sanitize_question_for_exam(q) for q in test["questionSnapshots"]]
     else:
         for q_id in list(test.get("questions") or []):
             q_doc = db.collection("questions").document(str(q_id)).get()
             if q_doc.exists:
-                sanitized_questions.append(
+                raw_sanitized.append(
                     sanitize_question_for_exam({"id": q_doc.id, **(q_doc.to_dict() or {})})
                 )
+
+    assigned_ids = session_data.get("assignedQuestionIds")
+    if isinstance(assigned_ids, list) and len(assigned_ids) > 0:
+        by_id = {str(q["id"]): q for q in raw_sanitized if q.get("id")}
+        sanitized_questions = [by_id[str(qid)] for qid in assigned_ids if str(qid) in by_id]
+    else:
+        sanitized_questions = raw_sanitized
 
     # Secondary defense: enforce formal category eligibility across all resolved test questions
     q_eligible, q_reason = validate_formal_exam_eligibility(test, sanitized_questions)
@@ -268,10 +299,13 @@ def start_exam_session(
         raise HTTPException(status_code=403, detail=q_reason)
 
     resolved_groups = _resolve_groups_map(db, test, sanitized_questions)
+    set_marks = sum(float(q.get("marks") or 4) for q in sanitized_questions)
+    effective_test_marks = int(set_marks) if set_marks.is_integer() else round(set_marks, 2)
 
     return {
         "alreadyAttempted": False,
         "serverNowMs": current_ms,
+        "assignedSet": session_data.get("assignedSet"),
         "session": session_data,
         "rules": {
             "maxFullscreenViolations": int(rules.get("maxFullscreenViolations", 2)),
@@ -284,7 +318,7 @@ def start_exam_session(
             "category": test.get("category"),
             "duration": test.get("duration"),
             "totalQuestions": len(sanitized_questions),
-            "marks": test.get("marks"),
+            "marks": effective_test_marks or test.get("marks"),
             "scheduledAt": test.get("scheduledAt"),
             "deadlineAt": test.get("deadlineAt"),
             "negativeMarkingEnabled": test.get("negativeMarkingEnabled") is not False,
@@ -406,6 +440,8 @@ def submit_and_grade_exam(
             violations_count=merged_violations_count,
             violation_logs=merged_logs,
             student_profile=student,
+            assigned_question_ids=session.get("assignedQuestionIds"),
+            assigned_set=session.get("assignedSet"),
         )
         if deadline_exceeded:
             graded_attempt["deadlineExceeded"] = True
@@ -485,7 +521,11 @@ def get_post_exam_review(
     if not is_staff and test_snap.exists and test.get("allowReview") is False:
         raise HTTPException(status_code=403, detail="Solution review is disabled by faculty for this examination.")
 
-    q_ids = list(test.get("questions") or (attempt.get("responses") or {}).keys())
+    response_q_ids = list((attempt.get("responses") or {}).keys())
+    if isinstance(test.get("questionSets"), dict) and len(response_q_ids) > 0:
+        q_ids = response_q_ids
+    else:
+        q_ids = list(test.get("questions") or response_q_ids)
     snapshots_map = {
         str(q.get("id")): q
         for q in (test.get("questionSnapshots") or [])
@@ -553,7 +593,7 @@ def check_practice_answer(
 
     is_skipped, is_correct, _ = evaluate_answer_match(req.selectedOption, correct_answer, qtype, tolerance)
     if is_skipped:
-        is_correct = False
+        raise HTTPException(status_code=400, detail="Please select or enter an answer before checking.")
 
     prog_ref = db.collection("studentPracticeProgress").document(profile["uid"])
     time_spent = int(req.timeSpentSeconds or 0)
@@ -693,10 +733,26 @@ def validate_faculty_test_blueprint(
             detail=f"Questions missing protected answer keys: {', '.join(missing_keys[:5])}",
         )
 
+    if req.threeSetMode:
+        if not isinstance(req.questionSets, dict) or not all(k in req.questionSets for k in ("A", "B", "C")):
+            raise HTTPException(
+                status_code=400,
+                detail="3-Set mode requires Set A, Set B, and Set C question lists.",
+            )
+        for set_key in ("A", "B", "C"):
+            set_list = req.questionSets.get(set_key) or []
+            if len(set_list) != req.questionsPerSet:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Set {set_key} must contain exactly {req.questionsPerSet} questions (found {len(set_list)}).",
+                )
+
     resolved_groups = _resolve_groups_map(db, {}, resolved_questions)
     return {
         "valid": True,
-        "totalQuestions": len(resolved_questions),
+        "totalQuestions": req.questionsPerSet if req.threeSetMode else len(resolved_questions),
+        "totalPoolQuestions": len(resolved_questions),
+        "threeSetMode": req.threeSetMode,
         "totalMarks": int(total_marks) if total_marks.is_integer() else round(total_marks, 2),
         "categoryDistribution": category_counts,
         "questionGroupsCount": len(resolved_groups),

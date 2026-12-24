@@ -29,10 +29,11 @@ from pdfminer.layout import LAParams, LTTextContainer
 ROOT_DIR = Path(__file__).resolve().parent.parent
 PDF_PATH = (
     ROOT_DIR
+    / "frontend"
     / "public"
     / "dokumen.pub_quantitative-aptitude-for-competitive-examinations-by-rs-aggarwal-reprint-2017nbsped-9352534026-9789352534029_1769142935.pdf"
 )
-OUT_JSON_PATH = ROOT_DIR / "public" / "rs_aggarwal_questions.json"
+OUT_JSON_PATH = ROOT_DIR / "frontend" / "public" / "rs_aggarwal_questions.json"
 
 # Book page number -> 0-based PDF page index offset verified from TOC + chapter pages.
 PAGE_OFFSET = 8
@@ -41,9 +42,14 @@ PAGE_OFFSET = 8
 CHAPTER_SPECS: List[Tuple[str, str, int, int]] = [
     ("Number System", "Quantitative Aptitude", 3, 50),
     ("H.C.F. and L.C.M.", "Quantitative Aptitude", 51, 68),
+    ("Decimal Fractions", "Quantitative Aptitude", 69, 94),
+    ("Simplification", "Quantitative Aptitude", 95, 179),
+    ("Square Roots and Cube Roots", "Quantitative Aptitude", 180, 205),
     ("Average", "Quantitative Aptitude", 206, 239),
     ("Problems on Numbers", "Quantitative Aptitude", 240, 263),
     ("Problems on Ages", "Quantitative Aptitude", 264, 277),
+    ("Surds and Indices", "Quantitative Aptitude", 278, 296),
+    ("Logarithms", "Quantitative Aptitude", 297, 307),
     ("Percentage", "Quantitative Aptitude", 308, 373),
     ("Profit and Loss", "Quantitative Aptitude", 374, 425),
     ("Ratio and Proportion", "Quantitative Aptitude", 426, 475),
@@ -57,10 +63,17 @@ CHAPTER_SPECS: List[Tuple[str, str, int, int]] = [
     ("Alligation or Mixture", "Quantitative Aptitude", 633, 640),
     ("Simple Interest", "Quantitative Aptitude", 641, 662),
     ("Compound Interest", "Quantitative Aptitude", 663, 687),
+    ("Area", "Quantitative Aptitude", 688, 765),
+    ("Volume and Surface Area", "Quantitative Aptitude", 766, 813),
+    ("Races and Games of Skill", "Quantitative Aptitude", 814, 818),
     ("Calendar", "Logical Reasoning", 819, 822),
     ("Clocks", "Logical Reasoning", 823, 833),
+    ("Stocks and Shares", "Quantitative Aptitude", 834, 840),
     ("Permutations and Combinations", "Quantitative Aptitude", 841, 849),
     ("Probability", "Quantitative Aptitude", 850, 860),
+    ("True Discount", "Quantitative Aptitude", 861, 865),
+    ("Banker's Discount", "Quantitative Aptitude", 866, 869),
+    ("Heights and Distances", "Quantitative Aptitude", 870, 876),
     ("Odd Man Out and Series", "Logical Reasoning", 877, 883),
 ]
 

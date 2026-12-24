@@ -184,7 +184,7 @@ const QuestionReview = () => {
                 {Array.isArray(q.options) && q.options.length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6 pl-3">
                     {q.options.map((option, oIdx) => {
-                      const letters = ['A', 'B', 'C', 'D'];
+                      const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
                       const isOptionCorrect = Array.isArray(q.correctAnswer)
                         ? q.correctAnswer.includes(option)
                         : option === q.correctAnswer;

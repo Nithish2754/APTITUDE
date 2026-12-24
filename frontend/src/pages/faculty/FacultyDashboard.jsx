@@ -85,6 +85,12 @@ const FacultyDashboard = ({ section = 'overview' }) => {
   const [topicRules, setTopicRules] = useState([]);
   const [bpDifficulty, setBpDifficulty] = useState('all');
 
+  // 3-Set Question Paper (15 Questions / Set, Randomized Order)
+  const [threeSetMode, setThreeSetMode] = useState(true);
+  const [paperTopic, setPaperTopic] = useState('all');
+  const [selectionMode, setSelectionMode] = useState('random');
+  const [generatedSets, setGeneratedSets] = useState(null);
+
   // Recent Submissions Performance filters
   const [recentTestFilter, setRecentTestFilter] = useState('all');
   const [recentStatusFilter, setRecentStatusFilter] = useState('all');
@@ -194,6 +200,75 @@ const FacultyDashboard = ({ section = 'overview' }) => {
     [selectedQuestionObjects]
   );
 
+  const shuffleIds = (arr) => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const buildThreeSetsFromPool = (poolIds, perSet = 15) => {
+    const uniquePool = Array.from(new Set(poolIds));
+    if (uniquePool.length < perSet) return null;
+
+    const shuffled = shuffleIds(uniquePool);
+    const sets = { A: [], B: [], C: [] };
+    const keys = ['A', 'B', 'C'];
+
+    if (shuffled.length >= perSet * 3) {
+      sets.A = shuffleIds(shuffled.slice(0, perSet));
+      sets.B = shuffleIds(shuffled.slice(perSet, perSet * 2));
+      sets.C = shuffleIds(shuffled.slice(perSet * 2, perSet * 3));
+    } else {
+      // Deal disjointly first, then fill each set up to perSet from other shuffled items
+      shuffled.forEach((qid, idx) => {
+        const key = keys[idx % 3];
+        if (sets[key].length < perSet) {
+          sets[key].push(qid);
+        }
+      });
+      keys.forEach((key) => {
+        const inSet = new Set(sets[key]);
+        const extras = shuffleIds(uniquePool.filter(id => !inSet.has(id)));
+        while (sets[key].length < perSet && extras.length > 0) {
+          sets[key].push(extras.shift());
+        }
+        sets[key] = shuffleIds(sets[key]);
+      });
+    }
+    return sets;
+  };
+
+  const handleAutoPickThreeSets = () => {
+    setModalError('');
+    setModalSuccess('');
+    const pool = questions.filter((q) => {
+      const catOk = testCategory === 'Mixed' || q.category === testCategory;
+      const topicOk = paperTopic === 'all' || q.topic === paperTopic;
+      const diffOk = bpDifficulty === 'all' || q.difficulty === bpDifficulty;
+      return catOk && topicOk && diffOk;
+    });
+
+    if (pool.length < 15) {
+      return setModalError(
+        `Only ${pool.length} question(s) match "${testCategory}"${paperTopic !== 'all' ? ` • "${paperTopic}"` : ''}. Need at least 15 questions (ideally 45 for 0 overlap across 3 sets).`
+      );
+    }
+
+    const sets = buildThreeSetsFromPool(pool.map(q => q.id), 15);
+    const unionIds = Array.from(new Set([...sets.A, ...sets.B, ...sets.C]));
+    setSelectionMode('random');
+    setGeneratedSets(sets);
+    setSelectedQs(unionIds);
+    setModalSuccess(
+      pool.length >= 45
+        ? 'Generated 3 completely distinct sets (Set A, Set B, Set C) with 15 randomized questions each!'
+        : `Generated 3 randomized sets of 15 questions from ${pool.length} available items (add ${45 - pool.length} more for zero overlap across sets).`
+    );
+  };
+
   const handleCreateOrSaveTest = async (publishStatus) => {
     setModalError('');
     setModalSuccess('');
@@ -204,6 +279,9 @@ const FacultyDashboard = ({ section = 'overview' }) => {
     if (selectedQuestionObjects.length === 0) {
       return setModalError('Please select at least one valid question from the Firestore question bank.');
     }
+    if (threeSetMode && selectedQuestionObjects.length < 15) {
+      return setModalError('3-Set Exam Mode requires at least 15 selected questions (45 recommended so Set A, B, and C have zero overlap).');
+    }
     if (Number(testDuration) < 1) {
       return setModalError('Test duration must be at least 1 minute.');
     }
@@ -211,9 +289,7 @@ const FacultyDashboard = ({ section = 'overview' }) => {
       return setModalError('Availability deadline must be later than the scheduled start date/time.');
     }
 
-    const assignedList = assignToAll
-      ? (targetDepartment === 'All' || !targetDepartment ? ['all'] : eligibleStudents.map(s => s.uid))
-      : selectedStudents;
+    const assignedList = assignToAll ? ['all'] : selectedStudents;
 
     if (publishStatus === 'Active' && assignedList.length === 0) {
       return setModalError('Please select at least one eligible student (or ensure the selected department has registered students).');
@@ -229,6 +305,18 @@ const FacultyDashboard = ({ section = 'overview' }) => {
         ? 'Scheduled'
         : 'Active';
 
+    let setsToSave = generatedSets;
+    if (threeSetMode) {
+      const selectedIds = selectedQuestionObjects.map(q => q.id);
+      const selectedIdSet = new Set(selectedIds);
+      const existingValid =
+        setsToSave &&
+        ['A', 'B', 'C'].every(k => Array.isArray(setsToSave[k]) && setsToSave[k].length === 15 && setsToSave[k].every(id => selectedIdSet.has(id)));
+      if (!existingValid) {
+        setsToSave = buildThreeSetsFromPool(selectedIds, 15);
+      }
+    }
+
     const newTest = {
       title: testTitle.trim(),
       description: testDesc.trim(),
@@ -239,6 +327,12 @@ const FacultyDashboard = ({ section = 'overview' }) => {
       deadlineAt: deadlineIso,
       negativeMarkingEnabled,
       allowReview,
+      randomizeOrder: true,
+      threeSetMode,
+      questionsPerSet: 15,
+      ...(threeSetMode && setsToSave ? { questionSets: setsToSave } : {}),
+      selectedTopics: paperTopic === 'all' ? [] : [paperTopic],
+      selectionMode,
       status: effectivePublishStatus,
       assignedTo: assignedList,
       department: targetDepartment === 'All' ? '' : targetDepartment,
@@ -259,6 +353,9 @@ const FacultyDashboard = ({ section = 'overview' }) => {
       setTestTitle('');
       setTestDesc('');
       setSelectedQs([]);
+      setGeneratedSets(null);
+      setPaperTopic('all');
+      setSelectionMode('random');
       setTestSchedule('');
       setTestDeadline('');
       setAssignToAll(true);
@@ -1033,6 +1130,95 @@ const FacultyDashboard = ({ section = 'overview' }) => {
                       ))}
                     </div>
                   )}
+
+                  {/* Topic-Based 3-Set Question Paper (15 Qs/Set, Randomized) */}
+                  <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200/80 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-slate-800">
+                          3-Set Randomized Question Paper (Set A, Set B, Set C • 15 Qs Each)
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Prevents neighboring students from getting the same questions and randomizes question order per student.
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center space-x-2 text-xs font-bold text-indigo-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={threeSetMode}
+                          onChange={(e) => {
+                            setThreeSetMode(e.target.checked);
+                            if (!e.target.checked) setGeneratedSets(null);
+                          }}
+                          className="rounded text-primary"
+                        />
+                        <span>Enable 3-Set Mode</span>
+                      </label>
+                    </div>
+
+                    {threeSetMode && (
+                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                        <select
+                          value={paperTopic}
+                          onChange={(e) => {
+                            setPaperTopic(e.target.value);
+                            setQFilterTopic(e.target.value);
+                          }}
+                          className="px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold text-slate-700"
+                        >
+                          <option value="all">All Topics in {testCategory}</option>
+                          {Array.from(
+                            new Set(
+                              questions
+                                .filter(q => testCategory === 'Mixed' || q.category === testCategory)
+                                .map(q => q.topic)
+                                .filter(Boolean)
+                            )
+                          )
+                            .sort()
+                            .map(t => (
+                              <option key={t} value={t}>{t}</option>
+                            ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={handleAutoPickThreeSets}
+                          className="px-3.5 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark transition-colors"
+                        >
+                          Auto-Pick 3 Random Sets (15 Qs each)
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectionMode('manual');
+                            if (selectedQuestionObjects.length >= 15) {
+                              const sets = buildThreeSetsFromPool(selectedQuestionObjects.map(q => q.id), 15);
+                              setGeneratedSets(sets);
+                            }
+                          }}
+                          className={`px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                            selectionMode === 'manual'
+                              ? 'bg-white border-primary text-primary'
+                              : 'bg-white border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          Manual Selection ({selectedQuestionObjects.length} picked)
+                        </button>
+
+                        {generatedSets && (
+                          <div className="flex flex-wrap gap-1.5 w-full pt-1">
+                            {['A', 'B', 'C'].map(k => (
+                              <span key={k} className="text-[10px] px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                                Set {k}: {generatedSets[k]?.length || 0} Qs (Shuffled)
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
                   {showBlueprintDist && (
                     <div className="p-4 rounded-2xl bg-purple-50/40 border border-purple-200/70 space-y-3">

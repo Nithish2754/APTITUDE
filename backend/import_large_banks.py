@@ -1,4 +1,4 @@
-"""
+r"""
 Validated Idempotent Importer for Large-Scale Verbal Ability & Data Interpretation Banks.
 
 Usage:

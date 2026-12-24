@@ -531,7 +531,10 @@ export const firebaseService = {
         category: test.category || 'Quantitative Aptitude',
         questions: uniqueIds,
         duration: Number(test.duration) || 20,
-        negativeMarkingEnabled: negEnabled
+        negativeMarkingEnabled: negEnabled,
+        threeSetMode: Boolean(test.threeSetMode),
+        questionsPerSet: Number(test.questionsPerSet) || 15,
+        questionSets: test.questionSets || null
       });
       if (validation?.questionGroups) {
         questionGroups = validation.questionGroups;
@@ -551,13 +554,18 @@ export const firebaseService = {
       }
     }
 
+    const isThreeSet = Boolean(test.threeSetMode && test.questionSets?.A);
+    const setAMarks = isThreeSet
+      ? test.questionSets.A.reduce((sum, qId) => sum + (Number(qObjMap.get(qId)?.marks) || 4), 0)
+      : computedMarks;
+
     const newId = test.id || `test-${Date.now()}`;
     const newTest = {
       ...test,
       id: newId,
       questions: uniqueIds,
-      totalQuestions: uniqueIds.length,
-      marks: computedMarks,
+      totalQuestions: isThreeSet ? (Number(test.questionsPerSet) || 15) : uniqueIds.length,
+      marks: isThreeSet ? setAMarks : computedMarks,
       negativeMarkingEnabled: negEnabled,
       allowReview: test.allowReview !== false,
       categoryDistribution,

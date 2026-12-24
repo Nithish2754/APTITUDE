@@ -23,7 +23,7 @@ ALL_SUPPORTED_CATEGORIES = FORMAL_EXAM_CATEGORIES | PRACTICE_ONLY_CATEGORIES
 
 ASSESSMENT_RULES_DEFAULT: Dict[str, Any] = {
     "negativeMarkingRatio": 0.25,
-    "maxFullscreenViolations": 2,  # Default policy: warn on 1st violation, terminate on 2nd violation
+    "maxFullscreenViolations": 3,  # Default policy: 2 warnings allowed; 3rd violation auto-submits as Completed
     "certificateUnlockPercentage": 80,
     "baselinePassPercentage": 60,
     "timerGraceSeconds": 30,
@@ -268,6 +268,8 @@ def grade_examination(
     violations_count: int = 0,
     violation_logs: Optional[List[Dict[str, Any]]] = None,
     student_profile: Optional[Dict[str, Any]] = None,
+    assigned_question_ids: Optional[List[str]] = None,
+    assigned_set: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Authoritatively grades a submitted examination using protected answer keys
@@ -297,8 +299,11 @@ def grade_examination(
         if isinstance(q, dict) and q.get("id"):
             q_map[str(q["id"])] = q
 
-    raw_q_ids = test.get("questions")
-    test_q_ids = list(raw_q_ids) if isinstance(raw_q_ids, list) and len(raw_q_ids) > 0 else list(q_map.keys())
+    if isinstance(assigned_question_ids, list) and len(assigned_question_ids) > 0:
+        test_q_ids = [str(qid) for qid in assigned_question_ids]
+    else:
+        raw_q_ids = test.get("questions")
+        test_q_ids = list(raw_q_ids) if isinstance(raw_q_ids, list) and len(raw_q_ids) > 0 else list(q_map.keys())
 
     safe_answers = answers if isinstance(answers, dict) else {}
     duration_seconds = max(60, int((float(test.get("duration") or 20)) * 60))
@@ -449,4 +454,5 @@ def grade_examination(
         "violationsCount": int(violations_count or 0),
         "violationLogs": list(violation_logs or []) if isinstance(violation_logs, list) else [],
         "submittedAt": submitted_iso,
+        **({"assignedSet": assigned_set} if assigned_set else {}),
     }

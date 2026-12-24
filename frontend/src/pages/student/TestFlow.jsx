@@ -21,13 +21,14 @@ const TestFlow = () => {
   const [test, setTest] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [questionGroups, setQuestionGroups] = useState({});
+  const [assignedSet, setAssignedSet] = useState(null);
   const [loading, setLoading] = useState(true);
   const [startingExam, setStartingExam] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [startError, setStartError] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [rulesAccepted, setRulesAccepted] = useState(false);
-  const [maxViolations, setMaxViolations] = useState(ASSESSMENT_RULES.maxFullscreenViolations || 2);
+  const [maxViolations, setMaxViolations] = useState(ASSESSMENT_RULES.maxFullscreenViolations || 3);
   const [resumePendingSession, setResumePendingSession] = useState(null);
 
   // Attempt & proctoring state
@@ -66,7 +67,7 @@ const TestFlow = () => {
   const selectedAnswersRef = useRef({});
   const currentIndexRef = useRef(0);
   const markedForReviewRef = useRef([]);
-  const maxViolationsRef = useRef(ASSESSMENT_RULES.maxFullscreenViolations || 2);
+  const maxViolationsRef = useRef(ASSESSMENT_RULES.maxFullscreenViolations || 3);
 
   useEffect(() => {
     selectedAnswersRef.current = selectedAnswers;
@@ -222,10 +223,14 @@ const TestFlow = () => {
         const isAssigned =
           Array.isArray(activeTest.assignedTo) &&
           (activeTest.assignedTo.includes('all') || activeTest.assignedTo.includes(user.uid));
+        const testDeptNorm = String(activeTest.department || '').trim().toLowerCase();
+        const userDeptNorm = String(user.department || '').trim().toLowerCase();
         const deptOk =
-          !activeTest.department ||
-          activeTest.department === 'All Departments' ||
-          activeTest.department === user.department;
+          !testDeptNorm ||
+          testDeptNorm === 'general' ||
+          testDeptNorm === 'all' ||
+          testDeptNorm === 'all departments' ||
+          testDeptNorm === userDeptNorm;
 
         if (!isAssigned || !deptOk) {
           setLoadError('You are not assigned to this assessment or your department does not match.');
@@ -450,7 +455,7 @@ const TestFlow = () => {
         return;
       }
 
-      const configuredMaxViolations = Number(data.rules?.maxFullscreenViolations || maxViolationsRef.current || 2);
+      const configuredMaxViolations = Number(data.rules?.maxFullscreenViolations || maxViolationsRef.current || 3);
       setMaxViolations(configuredMaxViolations);
       maxViolationsRef.current = configuredMaxViolations;
 
@@ -490,6 +495,7 @@ const TestFlow = () => {
       setTest(activeTest);
       setQuestions(sanitizedQuestions);
       setQuestionGroups(data.questionGroups || activeTest.questionGroups || {});
+      setAssignedSet(data.assignedSet || data.session?.assignedSet || null);
       setSelectedAnswers(restoredAnswers);
       selectedAnswersRef.current = restoredAnswers;
       setMarkedForReview(restoredMarked);
@@ -585,16 +591,16 @@ const TestFlow = () => {
         violationLogs: updatedLogs
       });
 
-      const limit = maxViolationsRef.current || 2;
-      if (nextCount >= limit || (forceTerminateOnStrictFullscreen && limit <= 1)) {
-        handleTerminateExam(
-          `Terminated – Rule Violation (${type})`,
-          nextCount,
-          updatedLogs
-        );
+      const limit = Math.max(3, maxViolationsRef.current || 3);
+      if (nextCount >= limit) {
+        setShowWarningModal(false);
+        submitExam(true);
       } else {
         setShowWarningModal(true);
         syncSessionToServer(true);
+        if (!checkFullscreenActive()) {
+          enterFullscreen().catch(() => {});
+        }
       }
     };
 
@@ -1047,6 +1053,11 @@ const TestFlow = () => {
           <img src="/logo.png" alt="AptiNexus" className="h-9 w-auto object-contain" />
           <span className="hidden sm:inline-block h-4 w-px bg-slate-300" />
           <span className="hidden sm:inline-block text-xs font-bold text-slate-600 truncate max-w-xs">{test?.title}</span>
+          {assignedSet && (
+            <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold uppercase tracking-wider">
+              Set {assignedSet}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center space-x-3">
@@ -1298,7 +1309,7 @@ const TestFlow = () => {
                 </div>
                 <div>
                   <span className="text-[10px] font-bold text-rose-500 uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/10">
-                    Rule Violation Warning #{violationsCount} / {maxViolations}
+                    Rule Violation Warning #{violationsCount} / {Math.max(1, maxViolations - 1)}
                   </span>
                   <h3 className="text-lg font-extrabold text-slate-800 mt-1">Proctoring Alert</h3>
                 </div>
@@ -1306,19 +1317,21 @@ const TestFlow = () => {
 
               <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl mb-5 text-xs text-rose-800 font-medium leading-relaxed">
                 <p>
-                  You triggered a proctoring alert ({violationsCount} of {maxViolations} allowed). Reaching {maxViolations} violations will immediately terminate and lock your assessment.
+                  You triggered a proctoring warning ({violationsCount} of {Math.max(1, maxViolations - 1)} warnings). On violation #{maxViolations}, your current progress will be automatically submitted as Completed.
                 </p>
               </div>
 
               <button
                 onClick={async () => {
-                  await enterFullscreen();
+                  if (!checkFullscreenActive()) {
+                    await enterFullscreen();
+                  }
                   setShowWarningModal(false);
                 }}
                 className="w-full py-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs shadow-md transition-colors flex items-center justify-center space-x-2"
               >
                 <FiMaximize className="w-4 h-4" />
-                <span>Re-enter Full Screen Mode</span>
+                <span>Continue in Full Screen</span>
               </button>
             </motion.div>
           </div>

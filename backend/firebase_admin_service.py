@@ -2,7 +2,7 @@
 Firebase Admin SDK singleton & reusable Firestore / Auth service layer for AptiNexus.
 
 Supports:
-- FIREBASE_SERVICE_ACCOUNT_PATH (file path, relative to aptitude-api/ or absolute)
+- FIREBASE_SERVICE_ACCOUNT_PATH (file path, relative to backend/ or absolute)
 - FIREBASE_SERVICE_ACCOUNT_JSON (inline JSON string)
 - FIREBASE_SERVICE_ACCOUNT_BASE64 (base64-encoded service account JSON)
 - GOOGLE_APPLICATION_CREDENTIALS / ADC fallback
@@ -102,7 +102,7 @@ def _resolve_credential_payload():
     raise RuntimeError(
         "Firebase service account credentials are not configured. Set "
         "FIREBASE_SERVICE_ACCOUNT_PATH, FIREBASE_SERVICE_ACCOUNT_JSON, or "
-        "FIREBASE_SERVICE_ACCOUNT_BASE64 in aptitude-api/.env."
+        "FIREBASE_SERVICE_ACCOUNT_BASE64 in backend/.env."
     )
 
 
@@ -157,7 +157,7 @@ def get_firestore_client():
             status_code=503,
             detail=(
                 "Backend Firestore Admin SDK is not configured. Add a Firebase service account "
-                f"for project {FIREBASE_PROJECT_ID} to aptitude-api/.env ({err})."
+                f"for project {FIREBASE_PROJECT_ID} to backend/.env ({err})."
             ),
         )
     return client
