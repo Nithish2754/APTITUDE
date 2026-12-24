@@ -116,6 +116,8 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=6, max_length=200)
     role: str = Field(default="student")
     department: str = Field(default="")
+    rollNo: str = Field(default="", max_length=50)
+    batch: str = Field(default="", max_length=50)
 
 
 class LoginRequest(BaseModel):
@@ -133,6 +135,7 @@ class ProfileUpdateRequest(BaseModel):
     rollNo: Optional[str] = Field(default=None, max_length=50)
     department: Optional[str] = Field(default=None, max_length=150)
     status: Optional[str] = Field(default=None, max_length=32)
+    newPassword: Optional[str] = Field(default=None, max_length=200)
 
 
 class ResetPasswordRequest(BaseModel):
@@ -178,7 +181,7 @@ def register_user(req: RegisterRequest):
                 uid, name, email, password_hash, role, department, status,
                 avatar, batch, roll_no, joined, score, solved,
                 current_streak, longest_streak, last_login_date, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'Active', ?, '', '', ?, 0, 0, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
             """,
             (
                 uid,
@@ -188,6 +191,8 @@ def register_user(req: RegisterRequest):
                 effective_role,
                 department,
                 avatar,
+                req.batch.strip(),
+                req.rollNo.strip(),
                 joined,
                 1 if effective_role == "student" else 0,
                 1 if effective_role == "student" else 0,
@@ -282,6 +287,13 @@ def update_my_profile(
         updates["roll_no"] = req.rollNo.strip()
     if req.department is not None:
         updates["department"] = req.department.strip()
+    if req.newPassword is not None and req.newPassword != "":
+        if len(req.newPassword) < 6:
+            raise HTTPException(
+                status_code=400,
+                detail="New password must be at least 6 characters long.",
+            )
+        updates["password_hash"] = hash_password(req.newPassword)
 
     status_changed = False
     if req.status is not None and req.status.strip():

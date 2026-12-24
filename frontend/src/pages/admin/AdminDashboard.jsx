@@ -58,7 +58,20 @@ const AdminDashboard = () => {
   // Admin profile form
   const [profileName, setProfileName] = useState(user?.name || '');
   const [profileAvatar, setProfileAvatar] = useState(user?.avatar || '');
+  const [profileNewPw, setProfileNewPw] = useState('');
+  const [profileConfirmPw, setProfileConfirmPw] = useState('');
   const [profileSuccess, setProfileSuccess] = useState('');
+  const [profileError, setProfileError] = useState('');
+
+  // Edit user / password modal
+  const [editingUser, setEditingUser] = useState(null);
+  const [editName, setEditName] = useState('');
+  const [editDepartment, setEditDepartment] = useState('');
+  const [editRollNo, setEditRollNo] = useState('');
+  const [editBatch, setEditBatch] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [actionSuccess, setActionSuccess] = useState('');
 
   // Search filter
   const [userSearch, setUserSearch] = useState('');
@@ -120,6 +133,54 @@ const AdminDashboard = () => {
   useEffect(() => {
     fetchAdminData();
   }, []);
+
+  const handleOpenEditUser = (targetUser) => {
+    setActionError('');
+    setActionSuccess('');
+    setEditingUser(targetUser);
+    setEditName(targetUser.name || '');
+    setEditDepartment(targetUser.department || '');
+    setEditRollNo(targetUser.rollNo || '');
+    setEditBatch(targetUser.batch || '');
+    setEditPassword('');
+  };
+
+  const handleSaveEditedUser = async (e) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setActionError('');
+    setActionSuccess('');
+    if (editPassword && editPassword.length < 6) {
+      setActionError('New password must be at least 6 characters long.');
+      return;
+    }
+    setEditSaving(true);
+    try {
+      const payload = {
+        name: editName.trim(),
+        department: editDepartment.trim(),
+        rollNo: editRollNo.trim(),
+        batch: editBatch.trim(),
+      };
+      if (editPassword) {
+        payload.newPassword = editPassword;
+      }
+      await firebaseService.updateUserProfile(editingUser.uid, payload);
+      setActionSuccess(
+        editPassword
+          ? `Updated registration details and password for ${editingUser.email}.`
+          : `Updated registration details for ${editingUser.email}.`
+      );
+      setEditingUser(null);
+      setEditPassword('');
+      await fetchAdminData();
+    } catch (err) {
+      console.error(err);
+      setActionError(err.message || 'Failed to update user account.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   const handleToggleUserStatus = async (uid, currentStatus) => {
     const nextStatus = currentStatus === 'Active' ? 'Suspended' : 'Active';
@@ -195,13 +256,34 @@ const AdminDashboard = () => {
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     setProfileSuccess('');
+    setProfileError('');
     setActionError('');
+    if (profileNewPw) {
+      if (profileNewPw.length < 6) {
+        setProfileError('New password must be at least 6 characters long.');
+        return;
+      }
+      if (profileNewPw !== profileConfirmPw) {
+        setProfileError('New password and confirmation do not match.');
+        return;
+      }
+    }
     try {
-      await updateProfile({ name: profileName.trim(), avatar: profileAvatar.trim() });
-      setProfileSuccess('Administrator profile updated successfully.');
+      const payload = { name: profileName.trim(), avatar: profileAvatar.trim() };
+      if (profileNewPw) {
+        payload.newPassword = profileNewPw;
+      }
+      await updateProfile(payload);
+      setProfileNewPw('');
+      setProfileConfirmPw('');
+      setProfileSuccess(
+        profileNewPw
+          ? 'Administrator profile and password updated successfully.'
+          : 'Administrator profile updated successfully.'
+      );
       setTimeout(() => setProfileSuccess(''), 3000);
     } catch (err) {
-      setActionError(err.message || 'Failed to update administrator profile.');
+      setProfileError(err.message || 'Failed to update administrator profile.');
     }
   };
 
@@ -336,8 +418,9 @@ const AdminDashboard = () => {
                     <UserAvatar name={u.name} src={u.avatar} size="md" />
                     <div>
                       <p className="font-bold text-slate-800 leading-none mb-1">{u.name || 'Unnamed User'}</p>
-                      <p className="text-[9px] text-slate-400 font-mono">
+                      <p className="text-[10px] text-slate-400 font-mono">
                         {u.rollNo ? `Roll: ${u.rollNo}` : `UID: ${u.uid.slice(0, 10)}`}
+                        {u.joined ? ` • Joined ${u.joined}` : ''}
                       </p>
                     </div>
                   </div>
@@ -362,17 +445,27 @@ const AdminDashboard = () => {
                     <option value="admin">admin</option>
                   </select>
                 </td>
-                <td className="px-6 py-4 text-right">
-                  {u.uid === user?.uid ? (
-                    <span className="text-[10px] text-slate-400 font-semibold">Current Admin</span>
-                  ) : (
+                <td className="px-6 py-4 text-right whitespace-nowrap">
+                  <div className="inline-flex items-center justify-end space-x-3">
                     <button
-                      onClick={() => handleToggleUserStatus(u.uid, u.status || 'Active')}
-                      className={`text-xs font-bold ${u.status === 'Suspended' ? 'text-success hover:underline' : 'text-danger hover:underline'}`}
+                      type="button"
+                      onClick={() => handleOpenEditUser(u)}
+                      className="text-xs font-bold text-primary hover:underline"
                     >
-                      {u.status === 'Suspended' ? 'Reactivate' : 'Suspend Account'}
+                      Edit / Password
                     </button>
-                  )}
+                    {u.uid === user?.uid ? (
+                      <span className="text-[10px] text-slate-400 font-semibold">Current Admin</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleUserStatus(u.uid, u.status || 'Active')}
+                        className={`text-xs font-bold ${u.status === 'Suspended' ? 'text-success hover:underline' : 'text-danger hover:underline'}`}
+                      >
+                        {u.status === 'Suspended' ? 'Reactivate' : 'Suspend Account'}
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -424,6 +517,11 @@ const AdminDashboard = () => {
 
           {actionError && (
             <DataStateBanner status="error" message={actionError} />
+          )}
+          {actionSuccess && (
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+              {actionSuccess}
+            </div>
           )}
 
           {/* Institutional Counters Grid */}
@@ -859,6 +957,11 @@ const AdminDashboard = () => {
                   {profileSuccess}
                 </div>
               )}
+              {profileError && (
+                <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-xs font-semibold">
+                  {profileError}
+                </div>
+              )}
               <form onSubmit={handleSaveProfile} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Full Name</label>
@@ -888,6 +991,28 @@ const AdminDashboard = () => {
                     className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
                   />
                 </div>
+                <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">New Password (Optional)</label>
+                    <input
+                      type="password"
+                      value={profileNewPw}
+                      onChange={(e) => setProfileNewPw(e.target.value)}
+                      placeholder="Min 6 characters"
+                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">Confirm Password</label>
+                    <input
+                      type="password"
+                      value={profileConfirmPw}
+                      onChange={(e) => setProfileConfirmPw(e.target.value)}
+                      placeholder="Repeat new password"
+                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                </div>
                 <button
                   type="submit"
                   className="px-6 py-3 rounded-xl bg-primary hover:bg-primary-dark text-white font-semibold text-xs"
@@ -898,6 +1023,102 @@ const AdminDashboard = () => {
             </div>
           )}
 
+        </div>
+      )}
+
+      {editingUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-6 text-left space-y-5">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Update Registration & Password</h3>
+                <p className="text-xs text-slate-500 mt-0.5">{editingUser.email}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setEditingUser(null)}
+                className="text-slate-400 hover:text-slate-700 text-lg font-bold leading-none"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedUser} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Full Name</label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Department</label>
+                <input
+                  type="text"
+                  value={editDepartment}
+                  onChange={(e) => setEditDepartment(e.target.value)}
+                  placeholder="e.g. Computer Science & Engineering"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Roll Number</label>
+                  <input
+                    type="text"
+                    value={editRollNo}
+                    onChange={(e) => setEditRollNo(e.target.value)}
+                    placeholder="e.g. 24CS019"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Batch</label>
+                  <input
+                    type="text"
+                    value={editBatch}
+                    onChange={(e) => setEditBatch(e.target.value)}
+                    placeholder="e.g. 2024-2028"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Set New Password (Optional)</label>
+                <input
+                  type="password"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                  placeholder="Leave blank to keep current password"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Passwords are securely one-way hashed (min 6 characters to overwrite).
+                </p>
+              </div>
+
+              <div className="flex justify-end space-x-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  {editSaving ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

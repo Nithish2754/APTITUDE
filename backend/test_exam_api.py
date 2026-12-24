@@ -721,6 +721,33 @@ class ExamApiMigrationTests(unittest.TestCase):
         )
         self.assertEqual(double_slash_ok.status_code, 200)
 
+        # Admin updates registration metadata and resets student password
+        admin_pw_res = self.client.post(
+            "/api/auth/profile",
+            headers=adm_h,
+            json={
+                "uid": target_uid,
+                "rollNo": "24CS099",
+                "batch": "2024-2028",
+                "newPassword": "ResetByAdmin99!",
+            },
+        )
+        self.assertEqual(admin_pw_res.status_code, 200)
+        self.assertEqual(admin_pw_res.json()["user"]["rollNo"], "24CS099")
+        self.assertEqual(admin_pw_res.json()["user"]["batch"], "2024-2028")
+
+        old_pw_fail = self.client.post(
+            "/api/auth/login",
+            json={"email": "temp.stu@sairamtap.edu.in", "password": "Password123!"},
+        )
+        self.assertEqual(old_pw_fail.status_code, 401)
+
+        new_pw_ok = self.client.post(
+            "/api/auth/login",
+            json={"email": "temp.stu@sairamtap.edu.in", "password": "ResetByAdmin99!"},
+        )
+        self.assertEqual(new_pw_ok.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

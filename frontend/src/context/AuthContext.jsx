@@ -157,7 +157,7 @@ export const AuthProvider = ({ children }) => {
   const updateProfile = async (updatedData) => {
     if (!user) return;
 
-    const allowedFields = ['name', 'avatar', 'batch', 'rollNo', 'department'];
+    const allowedFields = ['name', 'avatar', 'batch', 'rollNo', 'department', 'newPassword'];
     const sanitized = {};
     for (const key of allowedFields) {
       if (updatedData[key] !== undefined) {
