@@ -748,91 +748,102 @@ class ExamApiMigrationTests(unittest.TestCase):
         )
         self.assertEqual(new_pw_ok.status_code, 200)
 
-    def test_10_turso_http_pipeline_wrapper_and_transactions(self):
-        import json as _json
-        import os
-        import httpx
-
-        captured_calls = []
-
-        def mock_handler(request: httpx.Request) -> httpx.Response:
-            body = _json.loads(request.content.decode("utf-8"))
-            captured_calls.append({"url": str(request.url), "auth": request.headers.get("authorization"), "body": body})
-            results = []
-            next_baton = body.get("baton")
-            has_close = any(r.get("type") == "close" for r in body["requests"])
-            for req_item in body["requests"]:
-                if req_item["type"] == "close":
-                    results.append({"type": "ok", "response": {"type": "close"}})
-                    next_baton = None
-                elif req_item["type"] == "execute":
-                    sql = req_item["stmt"]["sql"]
-                    if sql.strip().upper().startswith("BEGIN"):
-                        next_baton = "baton-tx-1"
-                        results.append({"type": "ok", "response": {"type": "execute", "result": {"cols": [], "rows": [], "affected_row_count": 0}}})
-                    elif sql.strip().upper().startswith("SELECT"):
-                        results.append({
-                            "type": "ok",
-                            "response": {
-                                "type": "execute",
-                                "result": {
-                                    "cols": [{"name": "uid"}, {"name": "score"}, {"name": "note"}],
-                                    "rows": [[
-                                        {"type": "text", "value": "u-1"},
-                                        {"type": "integer", "value": "42"},
-                                        {"type": "null"},
-                                    ]],
-                                    "affected_row_count": 0,
-                                },
-                            },
-                        })
-                    else:
-                        results.append({"type": "ok", "response": {"type": "execute", "result": {"cols": [], "rows": [], "affected_row_count": 1}}})
-            return httpx.Response(200, json={"baton": None if has_close else next_baton, "results": results})
-
+    def test_10_supabase_postgres_adapter_and_sql_conversion(self):
+        # 1. Verify Supabase/Postgres DSN normalization (postgres:// -> postgresql://, sslmode=require)
         self.assertEqual(
-            database.normalize_turso_pipeline_url("libsql://aptinexus-db.turso.io/"),
-            "https://aptinexus-db.turso.io/v2/pipeline",
+            database.normalize_postgres_dsn("postgres://postgres.abc:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"),
+            "postgresql://postgres.abc:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require",
+        )
+        self.assertEqual(
+            database.normalize_postgres_dsn("postgresql://user:pw@localhost:5432/aptitude"),
+            "postgresql://user:pw@localhost:5432/aptitude",
         )
 
-        mock_client = httpx.Client(transport=httpx.MockTransport(mock_handler))
-        database.set_turso_http_client_for_tests(mock_client)
-        old_override = database._db_path_override
-        old_url = os.environ.get("TURSO_DATABASE_URL")
-        old_tok = os.environ.get("TURSO_AUTH_TOKEN")
+        # 2. Verify SQLite `?` -> psycopg `%s` placeholder translation (preserving quoted `?` & escaping `%`)
+        self.assertEqual(
+            database.sqlite_qmarks_to_pg_percent_s("SELECT * FROM users WHERE email = ? AND bio LIKE '%100%?' AND note = '?'"),
+            "SELECT * FROM users WHERE email = %s AND bio LIKE '%%100%%?' AND note = '?'",
+        )
+
+        # 3. Verify SCHEMA_SQL uses 64-bit BIGINT timestamps & DOUBLE PRECISION floats and splits cleanly
+        self.assertIn("started_at_ms BIGINT NOT NULL", database.SCHEMA_SQL)
+        self.assertIn("deadline_at_ms BIGINT NOT NULL", database.SCHEMA_SQL)
+        self.assertIn("DOUBLE PRECISION", database.SCHEMA_SQL)
+        stmts = database.split_sql_statements(database.SCHEMA_SQL)
+        self.assertGreaterEqual(len(stmts), 18)
+
+        # 4. Verify PostgresConnection + PostgresRow compatibility using a lightweight mock DBAPI driver
+        executed_sql = []
+        committed = [0]
+        returned_to_pool = [0]
+
+        class FakeDesc:
+            def __init__(self, name):
+                self.name = name
+
+        class FakeCursor:
+            def __init__(self):
+                self.description = None
+                self.rowcount = 0
+                self._rows = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def execute(self, sql, params=None):
+                executed_sql.append(("execute", sql, params))
+                if sql.strip().upper().startswith("SELECT"):
+                    self.description = [FakeDesc("uid"), FakeDesc("score"), FakeDesc("note")]
+                    self._rows = [("u-1", 42.5, None)]
+                    self.rowcount = 0
+                else:
+                    self.description = None
+                    self._rows = []
+                    self.rowcount = 1
+
+            def executemany(self, sql, seq):
+                executed_sql.append(("executemany", sql, list(seq)))
+                self.rowcount = len(seq)
+
+            def fetchall(self):
+                return self._rows
+
+        class FakeRawConn:
+            def cursor(self):
+                return FakeCursor()
+
+            def commit(self):
+                committed[0] += 1
+
+            def rollback(self):
+                pass
+
+            def close(self):
+                pass
+
+        class FakePool:
+            def putconn(self, _conn):
+                returned_to_pool[0] += 1
+
+        pg_conn = database.PostgresConnection(FakePool(), FakeRawConn())
         try:
-            database._db_path_override = None
-            os.environ["TURSO_DATABASE_URL"] = "libsql://aptinexus-db.turso.io"
-            os.environ["TURSO_AUTH_TOKEN"] = "tok-secret"
-            self.assertTrue(database.is_turso_configured())
-
-            with database.get_db(write=True) as conn:
-                conn.executemany("INSERT INTO demo (a, b, c) VALUES (?, ?, ?)", [("x", 10, True), ("y", 2.5, None)])
-                row = conn.execute("SELECT uid, score, note FROM users WHERE uid = ?", ("u-1",)).fetchone()
-                self.assertEqual(row["uid"], "u-1")
-                self.assertEqual(row[1], 42)
-                self.assertIsNone(row["note"])
-
-            self.assertEqual(captured_calls[0]["body"]["requests"][0]["stmt"]["sql"], "BEGIN IMMEDIATE;")
-            self.assertEqual(captured_calls[1]["body"]["baton"], "baton-tx-1")
-            self.assertEqual(captured_calls[1]["body"]["requests"][0]["stmt"]["args"], [
-                {"type": "text", "value": "x"},
-                {"type": "integer", "value": "10"},
-                {"type": "integer", "value": "1"},
-            ])
-            self.assertEqual(captured_calls[-1]["body"]["requests"][-1]["type"], "close")
+            pg_conn.executemany("INSERT INTO demo (a, b) VALUES (?, ?)", [("x", 10), ("y", 20)])
+            row = pg_conn.execute("SELECT uid, score, note FROM users WHERE uid = ?", ("u-1",)).fetchone()
+            self.assertEqual(row["uid"], "u-1")
+            self.assertEqual(row[1], 42.5)
+            self.assertIsNone(row["note"])
+            self.assertEqual(dict(row), {"uid": "u-1", "score": 42.5, "note": None})
+            pg_conn.commit()
         finally:
-            database._db_path_override = old_override
-            if old_url is None:
-                os.environ.pop("TURSO_DATABASE_URL", None)
-            else:
-                os.environ["TURSO_DATABASE_URL"] = old_url
-            if old_tok is None:
-                os.environ.pop("TURSO_AUTH_TOKEN", None)
-            else:
-                os.environ["TURSO_AUTH_TOKEN"] = old_tok
-            database.set_turso_http_client_for_tests(None)
-            mock_client.close()
+            pg_conn.close()
+
+        self.assertEqual(committed[0], 1)
+        self.assertEqual(returned_to_pool[0], 1)
+        self.assertEqual(executed_sql[0][1], "INSERT INTO demo (a, b) VALUES (%s, %s)")
+        self.assertEqual(executed_sql[1][1], "SELECT uid, score, note FROM users WHERE uid = %s")
 
 
 if __name__ == "__main__":

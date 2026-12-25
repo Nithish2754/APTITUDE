@@ -1,19 +1,18 @@
 """
-SQLite & Turso (libSQL) database layer for AptiNexus Departmental Aptitude Platform.
+Supabase PostgreSQL & Local SQLite database layer for AptiNexus.
 
 Modes:
-  1. Cloud Turso Mode (persistent across Render restarts/sleeps):
-     Set `TURSO_DATABASE_URL` (e.g. libsql://your-db.turso.io) and `TURSO_AUTH_TOKEN`.
-     Uses Turso's Hrana HTTP v2 (`/v2/pipeline`) protocol over pooled HTTPS via `httpx`.
-  2. Local SQLite Mode (default for local dev & isolated unit tests):
+  1. Supabase PostgreSQL Mode (persistent across Render restarts & sleeps):
+     Set `DATABASE_URL` or `SUPABASE_DB_URL` (e.g. Supabase Transaction/Session Pooler URI).
+     Uses `psycopg` v3 + `psycopg_pool.ConnectionPool` with `prepare_threshold=None`
+     so Supabase's Transaction Pooler (port 6543) handles 250+ concurrent students smoothly.
+  2. Local SQLite Mode (default for local development & isolated unit tests):
      Stores records in `backend/aptitude.db` with WAL mode and atomic transactions.
 """
 
 from __future__ import annotations
 
-import base64
 import json
-import math
 import os
 import sqlite3
 import threading
@@ -21,16 +20,16 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
-
-import httpx
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = BASE_DIR / "aptitude.db"
 
 _db_path_override: Optional[Path] = None
 _init_lock = threading.Lock()
-_turso_client_lock = threading.Lock()
-_turso_http_client: Optional[httpx.Client] = None
+_pg_pool_lock = threading.Lock()
+_pg_pool: Any = None
+_pg_pool_dsn: str = ""
 _test_reset_hooks: List[Any] = []
 
 
@@ -60,43 +59,127 @@ def set_db_path_for_tests(path: Optional[Any]) -> None:
             pass
 
 
-def normalize_turso_pipeline_url(raw_url: str) -> str:
-    url = str(raw_url or "").strip().rstrip("/")
-    if url.startswith("libsql://"):
-        url = "https://" + url[len("libsql://"):]
-    elif url.startswith("wss://"):
-        url = "https://" + url[len("wss://"):]
-    elif url.startswith("ws://"):
-        url = "http://" + url[len("ws://"):]
-    if url.endswith("/v2/pipeline"):
-        return url
-    return f"{url}/v2/pipeline"
+def normalize_postgres_dsn(raw_url: str) -> str:
+    dsn = str(raw_url or "").strip()
+    if not dsn:
+        return ""
+    if dsn.startswith("postgres://"):
+        dsn = "postgresql://" + dsn[len("postgres://"):]
+    parsed = urlparse(dsn)
+    query_pairs = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    host = (parsed.hostname or "").lower()
+    if "sslmode" not in query_pairs and host not in ("localhost", "127.0.0.1", "::1", ""):
+        query_pairs["sslmode"] = "require"
+    rebuilt = parsed._replace(query=urlencode(query_pairs))
+    return urlunparse(rebuilt)
 
 
-def is_turso_configured() -> bool:
+def get_postgres_dsn() -> str:
     # Isolated unit tests explicitly set `_db_path_override` and must always use temp local SQLite.
     if _db_path_override is not None:
-        return False
-    db_url = os.getenv("TURSO_DATABASE_URL", "").strip()
-    auth_token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
-    return bool(db_url and auth_token)
+        return ""
+    raw = os.getenv("SUPABASE_DB_URL", "").strip() or os.getenv("DATABASE_URL", "").strip()
+    return normalize_postgres_dsn(raw)
 
 
-def get_turso_http_client() -> httpx.Client:
-    global _turso_http_client
-    with _turso_client_lock:
-        if _turso_http_client is None or _turso_http_client.is_closed:
-            _turso_http_client = httpx.Client(
-                timeout=30.0,
-                limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
-            )
-        return _turso_http_client
+def is_postgres_configured() -> bool:
+    return bool(get_postgres_dsn())
 
 
-def set_turso_http_client_for_tests(client: Optional[httpx.Client]) -> None:
-    global _turso_http_client
-    with _turso_client_lock:
-        _turso_http_client = client
+def sqlite_qmarks_to_pg_percent_s(sql: str) -> str:
+    """Convert unquoted SQLite `?` placeholders to psycopg `%s` while escaping literal `%`."""
+    out: List[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'" and not in_double:
+            if in_single and i + 1 < n and sql[i + 1] == "'":
+                out.append("''")
+                i += 2
+                continue
+            in_single = not in_single
+            out.append(ch)
+        elif ch == '"' and not in_single:
+            if in_double and i + 1 < n and sql[i + 1] == '"':
+                out.append('""')
+                i += 2
+                continue
+            in_double = not in_double
+            out.append(ch)
+        elif ch == "?" and not in_single and not in_double:
+            out.append("%s")
+        elif ch == "%":
+            out.append("%%")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def split_sql_statements(sql_script: str) -> List[str]:
+    statements: List[str] = []
+    buf: List[str] = []
+    for line in sql_script.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            continue
+        buf.append(line)
+        if stripped.endswith(";"):
+            stmt = "\n".join(buf).strip()
+            if stmt:
+                statements.append(stmt)
+            buf = []
+    if buf:
+        tail = "\n".join(buf).strip()
+        if tail:
+            statements.append(tail)
+    return statements
+
+
+def _get_pg_pool(dsn: str) -> Any:
+    global _pg_pool, _pg_pool_dsn
+    with _pg_pool_lock:
+        if _pg_pool is not None and _pg_pool_dsn == dsn:
+            return _pg_pool
+        if _pg_pool is not None:
+            try:
+                _pg_pool.close()
+            except Exception:
+                pass
+            _pg_pool = None
+
+        from psycopg_pool import ConnectionPool
+
+        pool_kwargs = {
+            "autocommit": False,
+            "prepare_threshold": None,
+            "connect_timeout": 15,
+        }
+        _pg_pool = ConnectionPool(
+            conninfo=dsn,
+            min_size=1,
+            max_size=int(os.getenv("PG_POOL_MAX_SIZE", "10")),
+            open=True,
+            check=ConnectionPool.check_connection,
+            kwargs=pool_kwargs,
+        )
+        _pg_pool_dsn = dsn
+        return _pg_pool
+
+
+def close_pg_pool() -> None:
+    global _pg_pool, _pg_pool_dsn
+    with _pg_pool_lock:
+        if _pg_pool is not None:
+            try:
+                _pg_pool.close()
+            except Exception:
+                pass
+            _pg_pool = None
+            _pg_pool_dsn = ""
 
 
 def now_ms() -> int:
@@ -117,42 +200,11 @@ def json_loads(raw: Optional[str], default: Any = None) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# Turso Hrana HTTP v2 (/v2/pipeline) SQLite-Compatible Wrapper
+# PostgreSQL (Supabase) SQLite-Compatible Wrapper
 # ---------------------------------------------------------------------------
 
-def _encode_turso_arg(value: Any) -> Dict[str, Any]:
-    if value is None:
-        return {"type": "null"}
-    if isinstance(value, bool):
-        return {"type": "integer", "value": "1" if value else "0"}
-    if isinstance(value, int):
-        return {"type": "integer", "value": str(value)}
-    if isinstance(value, float):
-        if math.isnan(value) or math.isinf(value):
-            return {"type": "null"}
-        return {"type": "float", "value": value}
-    if isinstance(value, (bytes, bytearray)):
-        return {"type": "blob", "base64": base64.b64encode(bytes(value)).decode("ascii")}
-    return {"type": "text", "value": str(value)}
-
-
-def _decode_turso_cell(cell: Any) -> Any:
-    if not isinstance(cell, dict):
-        return cell
-    ctype = cell.get("type")
-    if ctype == "null":
-        return None
-    if ctype == "integer":
-        return int(cell["value"])
-    if ctype == "float":
-        return float(cell["value"])
-    if ctype == "blob":
-        return base64.b64decode(cell.get("base64") or "")
-    return cell.get("value")
-
-
-class TursoRow:
-    """sqlite3.Row-compatible row supporting both string column lookup and integer indexing."""
+class PostgresRow:
+    """sqlite3.Row-compatible row supporting both dict(row) / row['col'] and row[0]."""
 
     __slots__ = ("_cols", "_vals", "_map")
 
@@ -182,31 +234,30 @@ class TursoRow:
         return len(self._vals)
 
     def __repr__(self) -> str:
-        return f"TursoRow({self._map!r})"
+        return f"PostgresRow({self._map!r})"
 
 
-class TursoCursor:
-    def __init__(self, rows: List[TursoRow], rowcount: int = 0, lastrowid: Optional[int] = None):
+class PostgresCursor:
+    def __init__(self, rows: List[PostgresRow], rowcount: int = 0):
         self._rows = rows
         self._pos = 0
         self.rowcount = rowcount
-        self.lastrowid = lastrowid
 
-    def fetchone(self) -> Optional[TursoRow]:
+    def fetchone(self) -> Optional[PostgresRow]:
         if self._pos >= len(self._rows):
             return None
         row = self._rows[self._pos]
         self._pos += 1
         return row
 
-    def fetchall(self) -> List[TursoRow]:
+    def fetchall(self) -> List[PostgresRow]:
         if self._pos >= len(self._rows):
             return []
         rest = self._rows[self._pos:]
         self._pos = len(self._rows)
         return rest
 
-    def fetchmany(self, size: int = 1) -> List[TursoRow]:
+    def fetchmany(self, size: int = 1) -> List[PostgresRow]:
         if self._pos >= len(self._rows) or size <= 0:
             return []
         end = min(len(self._rows), self._pos + size)
@@ -215,168 +266,100 @@ class TursoCursor:
         return chunk
 
 
-class TursoConnection:
-    """Minimal sqlite3.Connection-compatible wrapper backed by Turso HTTP v2/pipeline."""
+class PostgresConnection:
+    """sqlite3.Connection-compatible adapter backed by a psycopg ConnectionPool."""
 
-    def __init__(self, base_url: str, auth_token: str, stateful: bool = False):
-        self._default_url = normalize_turso_pipeline_url(base_url)
-        self._stream_url = self._default_url
-        self._auth_token = auth_token
-        self._stateful = stateful
-        self._baton: Optional[str] = None
-        self._in_tx = False
+    def __init__(self, pool: Any, raw_conn: Any):
+        self._pool = pool
+        self._conn = raw_conn
+        self._closed = False
 
-    def _pipeline(self, requests_payload: List[Dict[str, Any]], close_stream: bool = False) -> Dict[str, Any]:
-        reqs = list(requests_payload)
-        if close_stream:
-            reqs.append({"type": "close"})
+    def _map_pg_error(self, exc: Exception) -> Exception:
+        try:
+            import psycopg
 
-        headers = {
-            "Authorization": f"Bearer {self._auth_token}",
-            "Content-Type": "application/json",
-        }
-        payload = {"baton": self._baton, "requests": reqs}
-        client = get_turso_http_client()
-        resp = client.post(self._stream_url, headers=headers, json=payload)
+            if isinstance(exc, psycopg.errors.IntegrityError):
+                return sqlite3.IntegrityError(str(exc))
+            if isinstance(exc, psycopg.Error):
+                return sqlite3.OperationalError(str(exc))
+        except ImportError:
+            pass
+        return exc
 
-        if resp.status_code >= 400:
-            raise sqlite3.OperationalError(f"Turso HTTP {resp.status_code}: {resp.text[:300]}")
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> PostgresCursor:
+        pg_sql = sqlite_qmarks_to_pg_percent_s(sql)
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute(pg_sql, tuple(params) if params else None)
+                rowcount = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+                if cur.description:
+                    col_names = [d.name for d in cur.description]
+                    raw_rows = cur.fetchall()
+                    rows = [PostgresRow(col_names, r) for r in raw_rows]
+                    return PostgresCursor(rows, rowcount=rowcount)
+                return PostgresCursor([], rowcount=rowcount)
+        except Exception as exc:
+            raise self._map_pg_error(exc) from exc
 
-        data = resp.json()
-        if close_stream:
-            self._baton = None
-            self._stream_url = self._default_url
-        else:
-            if data.get("baton") is not None:
-                self._baton = data["baton"]
-            if data.get("base_url"):
-                self._stream_url = normalize_turso_pipeline_url(data["base_url"])
-
-        results = data.get("results") or []
-        for item in results:
-            if item.get("type") == "error":
-                err = item.get("error") or {}
-                msg = err.get("message") or "Turso SQL error"
-                code = str(err.get("code") or "")
-                if "CONSTRAINT" in code.upper() or "UNIQUE" in msg.upper():
-                    raise sqlite3.IntegrityError(msg)
-                raise sqlite3.OperationalError(msg)
-        return data
-
-    def _parse_execute_result(self, item: Dict[str, Any]) -> TursoCursor:
-        exec_res = ((item or {}).get("response") or {}).get("result") or {}
-        cols_meta = exec_res.get("cols") or []
-        col_names = [str(c.get("name") or f"col_{i}") for i, c in enumerate(cols_meta)]
-        raw_rows = exec_res.get("rows") or []
-        parsed_rows = [
-            TursoRow(col_names, [_decode_turso_cell(cell) for cell in r])
-            for r in raw_rows
-        ]
-        affected = int(exec_res.get("affected_row_count") or 0)
-        last_id_raw = exec_res.get("last_insert_rowid")
-        last_id = int(last_id_raw) if last_id_raw is not None else None
-        return TursoCursor(parsed_rows, rowcount=affected, lastrowid=last_id)
-
-    def execute(self, sql: str, params: Sequence[Any] = ()) -> TursoCursor:
-        stmt = {"sql": sql, "args": [_encode_turso_arg(v) for v in (params or ())]}
-        sql_upper = sql.strip().upper()
-        if sql_upper.startswith("BEGIN"):
-            self._in_tx = True
-            self._stateful = True
-        close_after = not self._stateful
-        data = self._pipeline([{"type": "execute", "stmt": stmt}], close_stream=close_after)
-        results = data.get("results") or []
-        if not results:
-            return TursoCursor([])
-        return self._parse_execute_result(results[0])
-
-    def executemany(self, sql: str, seq_of_params: Iterable[Sequence[Any]]) -> TursoCursor:
-        param_list = list(seq_of_params)
+    def executemany(self, sql: str, seq_of_params: Iterable[Sequence[Any]]) -> PostgresCursor:
+        param_list = [tuple(p) for p in seq_of_params]
         if not param_list:
-            return TursoCursor([])
+            return PostgresCursor([], rowcount=0)
+        pg_sql = sqlite_qmarks_to_pg_percent_s(sql)
         total_affected = 0
-        chunk_size = 200
-        close_after = not self._stateful
-        for i in range(0, len(param_list), chunk_size):
-            chunk = param_list[i:i + chunk_size]
-            reqs = [
-                {
-                    "type": "execute",
-                    "stmt": {"sql": sql, "args": [_encode_turso_arg(v) for v in (p or ())]},
-                }
-                for p in chunk
-            ]
-            data = self._pipeline(reqs, close_stream=(close_after and (i + chunk_size >= len(param_list))))
-            for item in (data.get("results") or []):
-                if ((item or {}).get("response") or {}).get("type") == "execute":
-                    exec_res = (item["response"].get("result") or {})
-                    total_affected += int(exec_res.get("affected_row_count") or 0)
-        return TursoCursor([], rowcount=total_affected)
+        chunk_size = 500
+        try:
+            with self._conn.cursor() as cur:
+                for i in range(0, len(param_list), chunk_size):
+                    chunk = param_list[i:i + chunk_size]
+                    cur.executemany(pg_sql, chunk)
+                    if cur.rowcount is not None and cur.rowcount >= 0:
+                        total_affected += cur.rowcount
+            return PostgresCursor([], rowcount=total_affected)
+        except Exception as exc:
+            raise self._map_pg_error(exc) from exc
 
     def executescript(self, sql_script: str) -> None:
-        statements: List[str] = []
-        buf: List[str] = []
-        for line in sql_script.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("--"):
-                continue
-            buf.append(line)
-            if stripped.endswith(";"):
-                stmt = "\n".join(buf).strip()
-                if stmt:
-                    statements.append(stmt)
-                buf = []
-        if buf:
-            tail = "\n".join(buf).strip()
-            if tail:
-                statements.append(tail)
+        statements = split_sql_statements(sql_script)
         if not statements:
             return
-        reqs = [{"type": "execute", "stmt": {"sql": s}} for s in statements]
-        self._pipeline(reqs, close_stream=(not self._stateful))
+        try:
+            with self._conn.cursor() as cur:
+                for stmt in statements:
+                    cur.execute(stmt)
+        except Exception as exc:
+            raise self._map_pg_error(exc) from exc
 
     def commit(self) -> None:
-        if self._in_tx and self._baton:
-            try:
-                self._pipeline([{"type": "execute", "stmt": {"sql": "COMMIT;"}}], close_stream=True)
-            finally:
-                self._in_tx = False
-        elif self._baton:
-            self._pipeline([], close_stream=True)
+        if not self._closed:
+            self._conn.commit()
 
     def rollback(self) -> None:
-        if self._in_tx and self._baton:
+        if not self._closed:
             try:
-                self._pipeline([{"type": "execute", "stmt": {"sql": "ROLLBACK;"}}], close_stream=True)
+                self._conn.rollback()
             except Exception:
-                self._baton = None
-                self._stream_url = self._default_url
-            finally:
-                self._in_tx = False
-        elif self._baton:
-            try:
-                self._pipeline([], close_stream=True)
-            except Exception:
-                self._baton = None
-                self._stream_url = self._default_url
+                pass
 
     def close(self) -> None:
-        if self._baton:
+        if not self._closed:
+            self._closed = True
             try:
-                self._pipeline([], close_stream=True)
+                self._conn.rollback()
             except Exception:
-                self._baton = None
-                self._stream_url = self._default_url
-        self._in_tx = False
+                pass
+            if self._pool is not None:
+                self._pool.putconn(self._conn)
+            else:
+                self._conn.close()
 
 
-def connect_db(stateful: bool = False) -> Any:
-    if is_turso_configured():
-        return TursoConnection(
-            os.getenv("TURSO_DATABASE_URL", "").strip(),
-            os.getenv("TURSO_AUTH_TOKEN", "").strip(),
-            stateful=stateful,
-        )
+def connect_db() -> Any:
+    dsn = get_postgres_dsn()
+    if dsn:
+        pool = _get_pg_pool(dsn)
+        raw_conn = pool.getconn()
+        return PostgresConnection(pool, raw_conn)
 
     db_path = get_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -390,9 +373,10 @@ def connect_db(stateful: bool = False) -> Any:
 
 @contextmanager
 def get_db(write: bool = False) -> Iterator[Any]:
-    conn = connect_db(stateful=write)
+    conn = connect_db()
+    is_pg = isinstance(conn, PostgresConnection)
     try:
-        if write:
+        if write and not is_pg:
             conn.execute("BEGIN IMMEDIATE;")
         yield conn
         if write:
@@ -418,7 +402,7 @@ CREATE TABLE IF NOT EXISTS users (
     batch TEXT DEFAULT '',
     roll_no TEXT DEFAULT '',
     joined TEXT NOT NULL,
-    score REAL NOT NULL DEFAULT 0,
+    score DOUBLE PRECISION NOT NULL DEFAULT 0,
     solved INTEGER NOT NULL DEFAULT 0,
     current_streak INTEGER NOT NULL DEFAULT 0,
     longest_streak INTEGER NOT NULL DEFAULT 0,
@@ -453,8 +437,8 @@ CREATE TABLE IF NOT EXISTS questions (
     question_type TEXT NOT NULL DEFAULT 'single_mcq',
     difficulty TEXT NOT NULL DEFAULT 'Medium',
     status TEXT NOT NULL DEFAULT 'Active',
-    marks REAL NOT NULL DEFAULT 4,
-    negative_marks REAL NOT NULL DEFAULT 0,
+    marks DOUBLE PRECISION NOT NULL DEFAULT 4,
+    negative_marks DOUBLE PRECISION NOT NULL DEFAULT 0,
     time_limit INTEGER NOT NULL DEFAULT 60,
     group_id TEXT DEFAULT '',
     department TEXT DEFAULT '',
@@ -471,13 +455,13 @@ CREATE TABLE IF NOT EXISTS question_answer_keys (
     question_id TEXT PRIMARY KEY,
     correct_answer_json TEXT NOT NULL,
     explanation TEXT DEFAULT '',
-    marks REAL NOT NULL DEFAULT 4,
-    negative_marks REAL NOT NULL DEFAULT 0,
+    marks DOUBLE PRECISION NOT NULL DEFAULT 4,
+    negative_marks DOUBLE PRECISION NOT NULL DEFAULT 0,
     category TEXT DEFAULT '',
     topic TEXT DEFAULT '',
     question_type TEXT DEFAULT 'single_mcq',
     difficulty TEXT DEFAULT 'Medium',
-    numerical_tolerance REAL,
+    numerical_tolerance DOUBLE PRECISION,
     department TEXT DEFAULT '',
     created_by TEXT DEFAULT '',
     updated_at TEXT DEFAULT ''
@@ -511,8 +495,8 @@ CREATE TABLE IF NOT EXISTS exam_sessions (
     test_id TEXT NOT NULL,
     department TEXT DEFAULT '',
     status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
-    started_at_ms INTEGER NOT NULL,
-    deadline_at_ms INTEGER NOT NULL,
+    started_at_ms BIGINT NOT NULL,
+    deadline_at_ms BIGINT NOT NULL,
     payload_json TEXT NOT NULL
 );
 
@@ -525,7 +509,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     department TEXT DEFAULT '',
     status TEXT NOT NULL,
     counted_in_leaderboard INTEGER NOT NULL DEFAULT 1,
-    score REAL NOT NULL DEFAULT 0,
+    score DOUBLE PRECISION NOT NULL DEFAULT 0,
     correct_count INTEGER NOT NULL DEFAULT 0,
     submitted_at TEXT NOT NULL,
     payload_json TEXT NOT NULL
@@ -567,12 +551,8 @@ CREATE TABLE IF NOT EXISTS app_config (
 
 def init_db() -> None:
     with _init_lock:
-        if is_turso_configured():
-            with get_db(write=False) as conn:
-                conn.executescript(SCHEMA_SQL)
-        else:
-            with get_db(write=True) as conn:
-                conn.executescript(SCHEMA_SQL)
+        with get_db(write=True) as conn:
+            conn.executescript(SCHEMA_SQL)
 
 
 def row_to_user_dict(row: Any) -> Dict[str, Any]:

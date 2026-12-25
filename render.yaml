@@ -10,10 +10,10 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
-      - key: TURSO_DATABASE_URL
+      - key: DATABASE_URL
         sync: false
-      - key: TURSO_AUTH_TOKEN
-        sync: false
+      - key: PG_POOL_MAX_SIZE
+        value: "10"
       - key: APTITUDE_DB_PATH
         value: ./aptitude.db
       - key: JWT_SECRET_KEY

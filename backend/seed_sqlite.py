@@ -247,37 +247,72 @@ def seed_all_banks(force: bool = False) -> Dict[str, int]:
         if group_rows:
             conn.executemany(
                 """
-                INSERT OR REPLACE INTO question_groups (
+                INSERT INTO question_groups (
                     id, group_type, category, topic, subtopic, title,
                     department, created_by, created_at, updated_at, payload_json
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    group_type = excluded.group_type,
+                    category = excluded.category,
+                    topic = excluded.topic,
+                    subtopic = excluded.subtopic,
+                    title = excluded.title,
+                    department = excluded.department,
+                    updated_at = excluded.updated_at,
+                    payload_json = excluded.payload_json
                 """,
                 group_rows,
             )
         if question_rows:
             conn.executemany(
                 """
-                INSERT OR REPLACE INTO questions (
+                INSERT INTO questions (
                     id, category, topic, subtopic, question_type, difficulty, status,
                     marks, negative_marks, time_limit, group_id, department,
                     created_by, created_at, updated_at, payload_json
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    category = excluded.category,
+                    topic = excluded.topic,
+                    subtopic = excluded.subtopic,
+                    question_type = excluded.question_type,
+                    difficulty = excluded.difficulty,
+                    status = excluded.status,
+                    marks = excluded.marks,
+                    negative_marks = excluded.negative_marks,
+                    time_limit = excluded.time_limit,
+                    group_id = excluded.group_id,
+                    department = excluded.department,
+                    updated_at = excluded.updated_at,
+                    payload_json = excluded.payload_json
                 """,
                 question_rows,
             )
         if key_rows:
             conn.executemany(
                 """
-                INSERT OR REPLACE INTO question_answer_keys (
+                INSERT INTO question_answer_keys (
                     question_id, correct_answer_json, explanation, marks, negative_marks,
                     category, topic, question_type, difficulty, numerical_tolerance,
                     department, created_by, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(question_id) DO UPDATE SET
+                    correct_answer_json = excluded.correct_answer_json,
+                    explanation = excluded.explanation,
+                    marks = excluded.marks,
+                    negative_marks = excluded.negative_marks,
+                    category = excluded.category,
+                    topic = excluded.topic,
+                    question_type = excluded.question_type,
+                    difficulty = excluded.difficulty,
+                    numerical_tolerance = excluded.numerical_tolerance,
+                    department = excluded.department,
+                    updated_at = excluded.updated_at
                 """,
                 key_rows,
             )
 
-    logger.info("Seeded %d groups and %d questions into SQLite.", len(all_groups), len(all_questions))
+    logger.info("Seeded %d groups and %d questions into database.", len(all_groups), len(all_questions))
     return {"skipped": False, "groups": len(all_groups), "questions": len(all_questions)}
 
 

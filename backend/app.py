@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from auth_routes import router as auth_router
-from database import BASE_DIR, init_db, is_turso_configured
+from database import BASE_DIR, init_db, is_postgres_configured
 from exam_routes import router as exam_router
 from seed_sqlite import seed_all_banks
 
@@ -81,7 +81,7 @@ def health_check():
     return {
         "status": "ok",
         "service": "aptinexus-aptitude-api",
-        "database": "turso" if is_turso_configured() else "sqlite",
+        "database": "supabase" if is_postgres_configured() else "sqlite",
     }
 
 
@@ -108,5 +108,5 @@ else:
         return {
             "status": "ok",
             "service": "aptinexus-aptitude-api",
-            "database": "turso" if is_turso_configured() else "sqlite",
+            "database": "supabase" if is_postgres_configured() else "sqlite",
         }

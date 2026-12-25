@@ -1201,7 +1201,15 @@ def create_faculty_test(
             "date": now_iso,
         }
         conn.execute(
-            "INSERT OR REPLACE INTO notifications (id, recipient_id, date, read, payload_json) VALUES (?, ?, ?, 0, ?)",
+            """
+            INSERT INTO notifications (id, recipient_id, date, read, payload_json)
+            VALUES (?, ?, ?, 0, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                recipient_id = excluded.recipient_id,
+                date = excluded.date,
+                read = excluded.read,
+                payload_json = excluded.payload_json
+            """,
             (notif_id, "students", now_iso, json_dumps(notif_doc)),
         )
 
