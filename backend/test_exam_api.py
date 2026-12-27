@@ -845,6 +845,56 @@ class ExamApiMigrationTests(unittest.TestCase):
         self.assertEqual(executed_sql[0][1], "INSERT INTO demo (a, b) VALUES (%s, %s)")
         self.assertEqual(executed_sql[1][1], "SELECT uid, score, note FROM users WHERE uid = %s")
 
+    def test_11_faculty_role_registration_and_login_role_enforcement(self):
+        # Student domain cannot self-register as faculty
+        bad_fac = self.client.post(
+            "/api/auth/register",
+            json={
+                "name": "Wrong Domain Fac",
+                "email": "someone@sairamtap.edu.in",
+                "password": "Password123!",
+                "role": "faculty",
+                "department": "CSE",
+            },
+        )
+        self.assertEqual(bad_fac.status_code, 400)
+
+        # Valid staff domain & personal email register cleanly as faculty
+        good_fac = self.client.post(
+            "/api/auth/register",
+            json={
+                "name": "Prof. Anita",
+                "email": "anita.cse@gmail.com",
+                "password": "Password123!",
+                "role": "faculty",
+                "department": "CSE",
+            },
+        )
+        self.assertEqual(good_fac.status_code, 200)
+        self.assertEqual(good_fac.json()["user"]["role"], "faculty")
+
+        # Faculty logging in under Student portal selection is rejected (403)
+        wrong_login_stu = self.client.post(
+            "/api/auth/login",
+            json={"email": "anita.cse@gmail.com", "password": "Password123!", "selectedRole": "student"},
+        )
+        self.assertEqual(wrong_login_stu.status_code, 403)
+
+        # Student logging in under Staff and Faculty portal selection is rejected (403)
+        wrong_login_fac = self.client.post(
+            "/api/auth/login",
+            json={"email": "alice@sairamtap.edu.in", "password": "Password@123", "selectedRole": "faculty"},
+        )
+        self.assertEqual(wrong_login_fac.status_code, 403)
+
+        # Matching selectedRole succeeds cleanly
+        ok_fac = self.client.post(
+            "/api/auth/login",
+            json={"email": "anita.cse@gmail.com", "password": "Password123!", "selectedRole": "faculty"},
+        )
+        self.assertEqual(ok_fac.status_code, 200)
+        self.assertEqual(ok_fac.json()["user"]["role"], "faculty")
+
 
 if __name__ == "__main__":
     unittest.main()

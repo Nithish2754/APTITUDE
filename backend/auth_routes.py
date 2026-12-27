@@ -124,6 +124,7 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     email: str = Field(..., min_length=3, max_length=200)
     password: str = Field(..., min_length=1, max_length=200)
+    selectedRole: Optional[str] = Field(default=None, max_length=32)
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -155,6 +156,11 @@ def register_user(req: RegisterRequest):
         raise HTTPException(
             status_code=400,
             detail="Students must register using their @sairamtap.edu.in email.",
+        )
+    if req_role in ("faculty", "staff") and email.endswith("@sairamtap.edu.in"):
+        raise HTTPException(
+            status_code=400,
+            detail="Student domain (@sairamtap.edu.in) cannot self-register as Faculty. Use your @sairam.edu.in / staff email, or ask Admin to change your role.",
         )
 
     effective_role = resolve_role_from_email(email, req_role)
@@ -228,6 +234,20 @@ def login_user(req: LoginRequest):
             status_code=403,
             detail="Your account has been suspended. Please contact your administrator.",
         )
+
+    if req.selectedRole:
+        sel = req.selectedRole.strip().lower()
+        actual_role = str(row["role"] or "student").strip().lower()
+        if sel == "student" and actual_role != "student":
+            raise HTTPException(
+                status_code=403,
+                detail="This account is registered as Staff. Select Staff and Faculty instead.",
+            )
+        if sel in ("faculty", "staff") and actual_role not in ("faculty", "hod", "admin"):
+            raise HTTPException(
+                status_code=403,
+                detail="This account is registered as a Student. Select Student to sign in, or ask Admin to change your role to faculty.",
+            )
 
     user, streak_updated = update_student_streak_in_db(row["uid"])
     token = create_access_token(user)

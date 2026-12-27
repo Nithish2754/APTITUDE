@@ -74,6 +74,15 @@ export const AuthProvider = ({ children }) => {
       if (!res?.token || !res?.user) {
         throw new Error('Invalid login response from server.');
       }
+      if (selectedRole === 'student' && res.user.role !== 'student') {
+        throw new Error('This account is not a student account. Select Staff and Faculty instead.');
+      }
+      if (
+        (selectedRole === 'faculty' || selectedRole === 'staff') &&
+        !['faculty', 'hod', 'admin'].includes(res.user.role)
+      ) {
+        throw new Error('This account is registered as a Student. Select Student to sign in, or ask Admin to change its role to faculty.');
+      }
       setAuthToken(res.token);
       if (res.streakUpdated && res.user.uid) {
         sessionStorage.setItem(`show_streak_anim_${res.user.uid}`, 'true');

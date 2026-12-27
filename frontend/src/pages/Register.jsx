@@ -202,12 +202,17 @@ const Register = () => {
                   type="email"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  placeholder={role === 'student' ? 'student@sairamtap.edu.in' : 'staff@example.com'}
+                  placeholder={role === 'student' ? 'student@sairamtap.edu.in' : 'faculty@sairam.edu.in or staff email'}
                   className="w-full pl-10 pr-4 py-2.5 rounded-md border border-slate-300 bg-background text-sm text-slate-900 placeholder-slate-400"
                   required
                   autoComplete="email"
                 />
               </div>
+              {role === 'faculty' && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Use your <code className="font-mono">@sairam.edu.in</code> or staff email (not student <code className="font-mono">@sairamtap.edu.in</code>).
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

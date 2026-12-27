@@ -181,7 +181,7 @@ const Login = () => {
               <div className="grid grid-cols-2 p-1 rounded-md bg-slate-50 border border-slate-200 gap-1">
                 <button
                   type="button"
-                  onClick={() => { setRole('student'); setEmail(''); }}
+                  onClick={() => { setRole('student'); setError(''); }}
                   className={`py-2 rounded text-xs font-semibold transition-colors cursor-pointer ${
                     role === 'student' ? 'bg-background text-slate-900 border border-slate-200' : 'text-slate-500 hover:text-slate-900'
                   }`}
@@ -190,7 +190,7 @@ const Login = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setRole('faculty'); setEmail(''); }}
+                  onClick={() => { setRole('faculty'); setError(''); }}
                   className={`py-2 rounded text-xs font-semibold transition-colors cursor-pointer ${
                     role === 'faculty' ? 'bg-background text-slate-900 border border-slate-200' : 'text-slate-500 hover:text-slate-900'
                   }`}
