@@ -895,6 +895,34 @@ class ExamApiMigrationTests(unittest.TestCase):
         self.assertEqual(ok_fac.status_code, 200)
         self.assertEqual(ok_fac.json()["user"]["role"], "faculty")
 
+    def test_12_admin_delete_single_and_all_non_admin_accounts(self):
+        with database.get_db(write=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO users (uid, name, email, password_hash, role, department, status, avatar, batch, roll_no, joined, score, solved, current_streak, longest_streak, last_login_date, created_at)
+                VALUES ('adm-del-1', 'Super Admin', 'admin@aptinexus.com', 'hash', 'admin', 'General', 'Active', '', '', '', '2026-01-01', 0, 0, 0, 0, '', '2026-01-01T00:00:00Z')
+                """
+            )
+        adm_h = self._auth_headers("adm-del-1", "admin@aptinexus.com", "admin")
+
+        # Self-delete blocked
+        self_del = self.client.delete("/api/users/adm-del-1", headers=adm_h)
+        self.assertEqual(self_del.status_code, 400)
+
+        # Single user delete removes target user
+        single_del = self.client.delete("/api/users/stu-ece-1", headers=adm_h)
+        self.assertEqual(single_del.status_code, 200)
+        self.assertTrue(single_del.json()["deleted"])
+
+        # Clear all remaining non-admin accounts
+        bulk_del = self.client.delete("/api/users", headers=adm_h)
+        self.assertEqual(bulk_del.status_code, 200)
+        self.assertGreaterEqual(bulk_del.json()["deletedCount"], 4)
+
+        users_left = self.client.get("/api/users", headers=adm_h).json()
+        self.assertEqual(len(users_left), 1)
+        self.assertEqual(users_left[0]["email"], "admin@aptinexus.com")
+
 
 if __name__ == "__main__":
     unittest.main()

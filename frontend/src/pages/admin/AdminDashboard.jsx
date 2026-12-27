@@ -205,6 +205,37 @@ const AdminDashboard = () => {
     }
   };
 
+  const handleDeleteUser = async (targetUser) => {
+    if (!targetUser?.uid) return;
+    if (!window.confirm(`Delete account "${targetUser.email}" and its exam history permanently?`)) return;
+    setActionError('');
+    setActionSuccess('');
+    try {
+      await firebaseService.deleteUserAccount(targetUser.uid);
+      setActionSuccess(`Deleted account ${targetUser.email}.`);
+      await fetchAdminData();
+    } catch (err) {
+      console.error(err);
+      setActionError(err.message || 'Failed to delete account.');
+    }
+  };
+
+  const handleDeleteAllNonAdminUsers = async () => {
+    const count = users.filter(u => u.uid !== user?.uid && (u.role || '').toLowerCase() !== 'admin').length;
+    if (count === 0) return;
+    if (!window.confirm(`Delete all ${count} non-admin account(s) (students, faculty, HODs) and their attempts?`)) return;
+    setActionError('');
+    setActionSuccess('');
+    try {
+      const res = await firebaseService.deleteAllNonAdminAccounts();
+      setActionSuccess(`Removed ${res?.deletedCount ?? count} non-admin account(s).`);
+      await fetchAdminData();
+    } catch (err) {
+      console.error(err);
+      setActionError(err.message || 'Failed to delete accounts.');
+    }
+  };
+
   const handleAddCategory = async (e) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
@@ -457,13 +488,22 @@ const AdminDashboard = () => {
                     {u.uid === user?.uid ? (
                       <span className="text-[10px] text-slate-400 font-semibold">Current Admin</span>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleUserStatus(u.uid, u.status || 'Active')}
-                        className={`text-xs font-bold ${u.status === 'Suspended' ? 'text-success hover:underline' : 'text-danger hover:underline'}`}
-                      >
-                        {u.status === 'Suspended' ? 'Reactivate' : 'Suspend Account'}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleUserStatus(u.uid, u.status || 'Active')}
+                          className={`text-xs font-bold ${u.status === 'Suspended' ? 'text-success hover:underline' : 'text-danger hover:underline'}`}
+                        >
+                          {u.status === 'Suspended' ? 'Reactivate' : 'Suspend Account'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteUser(u)}
+                          className="text-xs font-bold text-rose-600 hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </>
                     )}
                   </div>
                 </td>
@@ -675,13 +715,24 @@ const AdminDashboard = () => {
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <h2 className="text-lg font-extrabold text-slate-800">All Registered Institutional Accounts ({users.length})</h2>
-                <input
-                  type="text"
-                  value={userSearch}
-                  onChange={e => setUserSearch(e.target.value)}
-                  placeholder="Search by name, email, or department..."
-                  className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs w-full sm:w-72"
-                />
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={e => setUserSearch(e.target.value)}
+                    placeholder="Search by name, email, or department..."
+                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs w-full sm:w-64"
+                  />
+                  {users.some(u => u.uid !== user?.uid && (u.role || '').toLowerCase() !== 'admin') && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteAllNonAdminUsers}
+                      className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold whitespace-nowrap"
+                    >
+                      Clear Non-Admin Accounts
+                    </button>
+                  )}
+                </div>
               </div>
               {renderUserTable(
                 users.filter(u =>

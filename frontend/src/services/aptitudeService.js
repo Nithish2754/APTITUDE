@@ -399,6 +399,22 @@ export const firebaseService = {
     }
   },
 
+  async deleteUserAccount(uid) {
+    try {
+      return await apiService.delete(`/users/${encodeURIComponent(uid)}`);
+    } catch (err) {
+      throw createServiceError(err, 'Failed to delete user account.');
+    }
+  },
+
+  async deleteAllNonAdminAccounts() {
+    try {
+      return await apiService.delete('/users');
+    } catch (err) {
+      throw createServiceError(err, 'Failed to clear non-admin accounts.');
+    }
+  },
+
   async getLeaderboard(callerRole = null, department = null) {
     try {
       const effectiveDept = department && !['admin', 'faculty'].includes(callerRole) ? department : null;

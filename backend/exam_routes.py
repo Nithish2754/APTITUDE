@@ -2141,6 +2141,53 @@ def update_user_role(
         return row_to_user_dict(row)
 
 
+@router.delete("/users/{uid}")
+def delete_user_account(
+    uid: str,
+    auth_user: Dict[str, Any] = Depends(get_current_user),
+):
+    target_uid = _validate_id(uid)
+    caller = get_verified_user_profile(auth_user, allowed_roles=["admin"])
+    if target_uid == caller["uid"]:
+        raise HTTPException(status_code=400, detail="Administrators cannot delete their own active account.")
+
+    with get_db(write=True) as conn:
+        target = conn.execute("SELECT uid FROM users WHERE uid = ?", (target_uid,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="User not found.")
+        conn.execute("DELETE FROM attempts WHERE user_id = ?", (target_uid,))
+        conn.execute("DELETE FROM exam_sessions WHERE user_id = ?", (target_uid,))
+        conn.execute("DELETE FROM notifications WHERE recipient_id = ?", (target_uid,))
+        conn.execute("DELETE FROM student_bookmarks WHERE uid = ?", (target_uid,))
+        conn.execute("DELETE FROM student_practice_progress WHERE uid = ?", (target_uid,))
+        conn.execute("DELETE FROM users WHERE uid = ?", (target_uid,))
+        _invalidate_leaderboard_cache()
+    return {"deleted": True, "uid": target_uid}
+
+
+@router.delete("/users")
+def delete_all_non_admin_accounts(
+    auth_user: Dict[str, Any] = Depends(get_current_user),
+):
+    caller = get_verified_user_profile(auth_user, allowed_roles=["admin"])
+    with get_db(write=True) as conn:
+        target_rows = conn.execute(
+            "SELECT uid FROM users WHERE uid != ? AND LOWER(role) != 'admin'",
+            (caller["uid"],),
+        ).fetchall()
+        target_uids = [r["uid"] for r in target_rows]
+        if target_uids:
+            placeholders = ",".join("?" for _ in target_uids)
+            conn.execute(f"DELETE FROM attempts WHERE user_id IN ({placeholders})", tuple(target_uids))
+            conn.execute(f"DELETE FROM exam_sessions WHERE user_id IN ({placeholders})", tuple(target_uids))
+            conn.execute(f"DELETE FROM notifications WHERE recipient_id IN ({placeholders})", tuple(target_uids))
+            conn.execute(f"DELETE FROM student_bookmarks WHERE uid IN ({placeholders})", tuple(target_uids))
+            conn.execute(f"DELETE FROM student_practice_progress WHERE uid IN ({placeholders})", tuple(target_uids))
+            conn.execute(f"DELETE FROM users WHERE uid IN ({placeholders})", tuple(target_uids))
+        _invalidate_leaderboard_cache()
+    return {"deletedCount": len(target_uids), "deletedUids": target_uids}
+
+
 @router.get("/notifications")
 def list_notifications(auth_user: Dict[str, Any] = Depends(get_current_user)):
     caller = get_verified_user_profile(auth_user)
