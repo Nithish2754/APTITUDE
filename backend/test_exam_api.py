@@ -883,7 +883,7 @@ class ExamApiMigrationTests(unittest.TestCase):
         # Student logging in under Staff and Faculty portal selection is rejected (403)
         wrong_login_fac = self.client.post(
             "/api/auth/login",
-            json={"email": "alice@sairamtap.edu.in", "password": "Password@123", "selectedRole": "faculty"},
+            json={"email": "alice@sairamtap.edu.in", "password": "Pass@123", "selectedRole": "faculty"},
         )
         self.assertEqual(wrong_login_fac.status_code, 403)
 
